@@ -1,18 +1,24 @@
 # PostgreSQL 18.6 单实例(MVP 用裸 StatefulSet,V1 换 CloudNativePG)
 # 依据: ImplementationSpec §8.3 + BasicDesign §13
 # 2026-08-26 PG 版本锁 patch 18.6 (per Ulysses 指令)
-apiVersion: v1
-kind: Secret
-metadata:
-  name: postgres-credentials
-  namespace: im1-dev
-type: Opaque
-stringData:
-  # 实际部署时用 sealed-secrets 或 external-secrets-operator 注入
-  username: im
-  password: changeme_in_production
-  database: im1
----
+#
+# 2026-10-21: 本文件原先**也**定义了一份 Secret/postgres-credentials
+# (username / password / database), 而 deploy/k3s/dev/secrets-template.yaml
+# 里**又**定义了一份同名同 namespace 的 Secret。两者的 resource id 都是
+# Secret.v1/[noGrp]/postgres-credentials.im1-dev, kustomize 直接拒绝构建:
+#   error: accumulating resources: accumulation err='merging resources from
+#   'secrets-template.yaml': may not add resource with an already registered
+#   id: Secret.v1.[noGrp]/postgres-credentials.im1-dev'
+# 于是 `kubectl apply -k deploy/k3s/dev/` 必然失败 —— dev 部署整条链路是坏的。
+#
+# 裁决: Secret 的**唯一定义处**是 secrets-template.yaml(它是 superset:
+# username / password / database / database-url), 本文件只用 secretKeyRef
+# **消费**它。删掉本文件里那份重复定义之后:
+#   - kustomize 构建通过;
+#   - 那串明文 password: changeme_in_production 随之消失, 改由模板里的
+#     REPLACE_ME 占位符承担(见 secrets-template.yaml);
+#   - 本文件对 Secret 的 3 处引用(POSTGRES_USER/PASSWORD/DB)仍解析得到 ——
+#     它们指向的键在 secrets-template.yaml 那份 Secret 里一字不少。
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

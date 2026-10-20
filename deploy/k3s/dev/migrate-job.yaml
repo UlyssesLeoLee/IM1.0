@@ -50,10 +50,29 @@ spec:
             # sqlx CLI 惯用的 DATABASE_URL —— 整个仓的配置读取都走
             # IM_<UPPER_SNAKE> 规则, 迁移工具没有理由成为例外。
             # (此前写的 `IM_DATABASE_URL` 同样对不上, 已更正。)
+            #
+            # 2026-10-21: 来源从 im-core-env 改为 postgres-credentials —— 与
+            # im-gateway.yaml 的 run-migrations initContainer 和 im-gateway
+            # 容器**取同一个键**。
+            #
+            # 此前三处取的是**两个不同的键**:
+            #   im-gateway.yaml  x2  -> postgres-credentials / database-url
+            #   migrate-job.yaml x1  -> im-core-env       / database-url
+            # 两份值是各写各的(模板里 im-core-env 那份写的是 changeme, 而
+            # postgres-credentials/password 写的是 REPLACE_ME), 于是**迁移会
+            # 拿错误的密码去连库** -> 认证失败 -> 迁移 Job 永远不 complete
+            # -> deploy-dev.yml 的 `kubectl wait --for=condition=complete`
+            # 每次都超时。这正是 docs/gap-ledger.md §1.25 末尾记的
+            # 「database-url 两处各有一份, 需要一个单一事实源」待裁决项。
+            #
+            # 裁决: postgres-credentials / database-url 是连接串的**单一事实源**
+            # (它同时供 postgres 初始化用的 username/password/database, 天然
+            # 不会与连接串对不上)。im-core-env 里那份重复的 database-url 随之
+            # 删除 —— 见 secrets-template.yaml。
             - name: IM_POSTGRES_URL
               valueFrom:
                 secretKeyRef:
-                  name: im-core-env
+                  name: postgres-credentials
                   key: database-url
           resources:
             requests:

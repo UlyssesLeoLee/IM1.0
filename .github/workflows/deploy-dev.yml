@@ -39,10 +39,37 @@ jobs:
 
       - name: Apply secrets first (if changed)
         run: |
-          # 实际部署用 sealed-secrets,本步骤是占位
+          # 2026-10-21 修(此前本步骤是个**说谎的 no-op**):
+          #   它打印 "secrets-template.yaml contains placeholders, skipping apply",
+          #   而 secrets-template.yaml **同时**被列在 kustomization.yaml 的
+          #   resources: 里 —— 于是下一步的 `kubectl apply -k` 照样把它 apply
+          #   出去。消息说「跳过」, 行为是「会应用」, 两处意图不一致。
+          #
+          # ## 裁决: secrets-template.yaml **是** dev overlay 的 Secret 事实源,
+          # ## 且**会**被 apply。
+          #
+          # 理由:
+          #   1. 清单里每个 secretKeyRef 都必须指向一个存在的 Secret, 且被 apply
+          #      的 Secret 必须含其消费方引用的**全部** key。把模板从 resources
+          #      里摘掉就没有任何配置源 —— im-gateway 与 im-migrate 都起不来。
+          #   2. 模板里的值是占位符, 但 postgres 初始化、网关连接串、迁移连接串
+          #      取自**同一份**模板, 三者天然自洽(不会出现「网关连得上但迁移
+          #      连不上」)。
+          #   3. 此前 `kubectl apply -k` 必然失败(同一 resource id 定义了两次),
+          #      所以「dev 部署是坏的」—— 本步改成真的应用, 是让它第一次真的
+          #      生效, 不是新增行为。
+          #
+          # ## 顺序是硬要求
+          #   - namespace 必须先建: Secret 是 namespaced 资源, ns 不存在时
+          #     apply 直接失败(namespaces "im1-dev" not found)。
+          #   - 真实的 sealed-secret 覆盖必须在 **`kubectl apply -k` 之后**
+          #     应用: apply -k 包含本模板, 先应用真实值会被它改回占位符。
+          #     改成「覆盖」顺序会破坏「网关拿到的是真实密钥」这一前提。
           if [ -f deploy/k3s/dev/secrets-template.yaml ]; then
-            echo "WARN: secrets-template.yaml contains placeholders, skipping apply"
-            echo "      Use: kubectl apply -f <sealed-secret.yaml> (post-rotation)"
+            echo "INFO: applying dev placeholder Secrets (source of truth: deploy/k3s/dev/secrets-template.yaml)"
+            kubectl apply -f deploy/k3s/dev/namespace.yaml
+            kubectl apply -f deploy/k3s/dev/secrets-template.yaml -n im1-dev
+            echo "      Real values come from sealed secrets applied AFTER 'kubectl apply -k' (post-rotation)"
           fi
 
       - name: Apply manifests
