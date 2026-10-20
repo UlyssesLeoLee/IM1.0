@@ -4517,3 +4517,108 @@ pub const ROUTES: &[(&str, &str, RouteKind)] = &[
 在那个重构落地之前, 反向漂移靠**评审时对照**兜, 已知豁免只有一条
 (`ws/router.rs:14` 给 `/v1/ws` 同时注册 `""` 与 `"/"`, actix 把尾斜杠当独立路径,
 故多出 `/v1/ws/`; 尾斜杠算不算同一个端点属规范所有者裁决)。
+
+## 1.52 【P1】dev overlay 从 Day 1 起就 `kubectl apply -k` 不了 —— 同一 Secret 定义了两遍, 且连接串有两个**值不同**的来源 (2026-10-21 · 回归 lane agent/minimaxm3/reg-static)
+
+#### 缺陷本体: 所有门禁全绿, 部署一步都走不了
+
+`deploy/k3s/dev/` 是 dev 集群的唯一 overlay, `deploy-dev.yml` 的主路径是
+`kubectl apply -k deploy/k3s/dev/ -n im1-dev`。这条命令**从 Day 1 起就必然失败**:
+
+```
+error: accumulating resources: accumulation err='merging resources from
+'secrets-template.yaml': may not add resource with an already registered id:
+Secret.v1.[noGrp]/postgres-credentials.im1-dev'
+```
+
+根因: `deploy/k3s/dev/postgres.yaml` 与 `deploy/k3s/dev/secrets-template.yaml`
+**各定义了一份** `Secret/postgres-credentials`(同 namespace `im1-dev`)。resource id
+相同 -> kustomize 拒绝构建 -> apply 一步都走不到。
+
+git 历史佐证: 两份定义**同时**由 `73f0ba8`(Day 1 引入 deploy/ 时)带进来, `d1ee932`
+又补了第二份 `postgres-credentials`。`git log -S 'changeme_in_production' -- deploy/`
+只有 `73f0ba8` 一个来源。**重复自 Day 1 存在, 从没被修过。**
+
+为什么一直没被发现: 部署端到端从未跑通(F-2/F-3), 且 CI 的 5 个 job **没有一个**
+跑 `kubectl kustomize` —— 静态门禁查的是规范/错误码/命名/编码, 没人查「清单能不能构建」。
+
+#### 顺带查出第二处: 连接串有两个**值不同**的来源
+
+`database-url` 这个键在 **`postgres-credentials`**(im-gateway 用)与
+**`im-core-env`**(migrate-job 用)里**各有一份**, 而且**两处值不一样**:
+
+| Secret | 键 | 值 |
+|---|---|---|
+| `postgres-credentials` | `password` | `REPLACE_ME` |
+| `postgres-credentials` | `database-url` | `postgres://im:REPLACE_ME@postgres:5432/im1` |
+| `im-core-env` | `database-url` | `postgres://im:changeme@postgres:5432/im1` |
+
+于是**迁移拿错误的密码去连库** -> 认证失败 -> migrate Job 永不 complete ->
+`deploy-dev.yml` 的 `kubectl wait --for=condition=complete` 每次都 2 分钟超时。
+即: 就算 kustomize 能构建, 部署照样会在迁移这一步卡死。
+
+这正是 §1.25 末尾记的「`database-url` 两处各有一份, **需要一个单一事实源**」待裁决项
+(当时写的是「本次未擅自统一, 因为这取决于真实集群里已经存在哪个 Secret」)。
+
+#### 修法: 一处定义 + 一处事实源 + 一个不再说谎的步骤
+
+1. **`postgres.yaml` 删掉重复的 Secret 定义** -> Secret 唯一定义处是
+   `secrets-template.yaml`(它是 superset: username / password / database / database-url)。
+   顺带清掉**明文** `password: changeme_in_production`(仓内零真实凭据)。
+2. **`migrate-job.yaml` 的 `IM_POSTGRES_URL` 改从 `postgres-credentials/database-url` 取**
+   (此前取 `im-core-env/database-url`)。裁决: **`postgres-credentials/database-url` 是
+   连接串的单一事实源** —— 它同时供 postgres 初始化的 username/password/database,
+   天然不会与连接串对不上。
+3. **`secrets-template.yaml` 删掉 `im-core-env` 里那份重复的 `database-url`**。
+4. **`deploy-dev.yml` 的「Apply secrets first」此前是个说谎的 no-op**: 它打印
+   `"contains placeholders, skipping apply"`, 而该文件**同时**被列在 kustomization 的
+   `resources:` 里 -> 下一步 `apply -k` 照样把它应用出去。**消息说跳过, 行为是会应用。**
+   裁决: `secrets-template.yaml` **是** dev overlay 的 Secret 事实源且**会**被 apply
+   (摘掉它就没有任何配置源, 网关与迁移都起不来)。该步骤改为真的先应用
+   (namespace 必须先建, 否则 Secret apply 报 `namespaces "im1-dev" not found`),
+   并写明真实 sealed-secret 覆盖必须在 `kubectl apply -k` **之后**应用。
+5. **网关运行时行为未变**: im-gateway 仍读 `postgres-credentials/database-url`; 变的是
+   migrate-job 的取数来源, 从「必然认证失败」变成「与网关同源」。未改任何 env 名、端口、
+   镜像、探针。
+
+#### 加一道永久门禁, 挡住这类回归
+
+新增 `scripts/check-deploy-secrets.ps1` + `scripts/test-check-deploy-secrets.ps1`
+(变异自测) + `.github/workflows/ci.yml` 接线。门禁做两件事:
+① 跑 `kubectl kustomize` 并拒绝重复 resource id; ② 扫描构建产物里**每一个**
+`secretKeyRef`, 断言它引用的 Secret 存在且含该键。
+
+**判别力证据(改坏 -> 变红 -> 恢复)**:
+- 仓库级: 把 `postgres.yaml` 换回基线那份(带重复定义) -> 门禁 **exit 1**, 输出正是
+  原始 kustomize 报错; 换回修复版 -> **exit 0**; 恢复后 `postgres.yaml` SHA256 与改坏前
+  **逐字节一致**。
+- 自测级(8 用例, 全在 `$TMPDIR` 副本里做, 不碰仓库): 重复 resource id / 悬空的 key /
+  悬空的 Secret 名 / 被引用的 Secret 定义消失 -> 全 exit 1;
+  **一个 secretKeyRef 都解析不出来 / kubectl 缺失 -> exit 2 (INCONCLUSIVE), 不是 0**。
+  最后两组是关键: 门禁在「什么都没解析出来」时若报 OK, 它就是恒绿的。
+
+#### 验证(全部实跑)
+
+| 项 | 数字 |
+|---|---|
+| `kubectl kustomize deploy/k3s/dev/` | 修前 **exit 1** -> 修后 **exit 0**, 14 个文档 |
+| `secretKeyRef` 解析 | **10 / 10** 全部解析得到, 0 悬空(3 个 Secret 定义) |
+| 静态门禁全量 | **12 个全 exit 0**(fmt / kustomize / 命名 / 错误码 / OpenAPI / AsyncAPI / quickstart / U+FFFD / ps1 编码 lint 及其自测 / preflight 自测 / build-package 自测 / 新增 Secret 门禁) |
+| 门禁变异自测 | 通过 **8** / 失败 0 |
+| workflow + manifest YAML | 3 个 workflow + 9 个 deploy 清单全部可被 PyYAML 6.0.3 解析 |
+
+#### 未验证
+
+- **真实集群行为未验证**: 本机无集群(Docker 守护进程未运行, `kubectl` 仅纯客户端)。
+  本次只声称「构建产物自洽 + 全部引用解析得到」, **不声称「部署成功」**。
+- **GitHub Actions 语义层未验证**: 本机无 `actionlint`, 只用 PyYAML 验了 YAML **语法**
+  可解析; step 上下文 / action 输入合法性未验证。
+- **semgrep 未在本机跑**(CI 才装): `p/secrets` 规则是否会对注释里保留的字符串
+  `changeme_in_production` 报警未实测(基线里它是**真实赋值**且 CI 绿, 我的注释版
+  是更弱的上下文)。
+- **`im-env-production` 目前无消费方**: 门禁只提示不判失败。若将来有消费方, 需要把
+  `server_secret` 键也纳入核对表。
+
+#### 关联
+
+- §1.25 末尾「`database-url` 两处各有一份, 需要一个单一事实源」的待裁决项 —— **本条已裁决**。
