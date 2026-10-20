@@ -507,6 +507,44 @@ jobs:
         # 看不到是平台映射坏了。
         shell: pwsh
         run: pwsh -NoProfile -File ./scripts/test-build-package.ps1
+      - name: deploy overlay Secret 门禁 (kustomize 构建 + secretKeyRef 解析)
+        # 2026-10-21 新增。此前 CI 的 5 个 job **没有一个**会构建
+        # deploy/k3s/dev/ 这个 overlay —— 而它**从 Day 1 起就构建不出来**:
+        # postgres.yaml 与 secrets-template.yaml 各定义了一份
+        # Secret/postgres-credentials, resource id 相同, kustomize 拒绝:
+        #   error: accumulating resources: ... may not add resource with an
+        #   already registered id: Secret.v1.[noGrp]/postgres-credentials.im1-dev
+        # 于是 deploy-dev.yml 的 `kubectl apply -k` 必然失败 —— **dev 部署整条
+        # 链路是坏的**, 而 CI 一路绿灯。这正是本仓反复出现的「恒绿门禁」形态:
+        # 守卫存在, 但守卫的是错的东西。
+        #
+        # 本门禁检查**构建产物**而不是源文件 —— 落地到集群里的是构建产物:
+        #   A. `kubectl kustomize deploy/k3s/dev/` 必须成功 (exit 0);
+        #   B. 产物里**每一个** secretKeyRef 的 (name, key) 都必须能在产物里
+        #      那个 Secret 的 stringData/data 里找到 —— 悬空引用的表现是 Pod
+        #      卡在 CreateContainerConfigError, 要人肉 kubectl describe 才发现。
+        #
+        # kubectl: ubuntu-latest runner 自带(同一个 runner 镜像上,
+        # .github/workflows/deploy-dev.yml 的 `kubectl apply -k` 就靠它)。
+        # 门禁在 kubectl 缺失时判 exit 2 (INCONCLUSIVE), **不会**静默 PASS。
+        shell: pwsh
+        run: pwsh -NoProfile -File ./scripts/check-deploy-secrets.ps1
+      - name: deploy overlay Secret 门禁变异测试 (门禁自身会不会恒绿)
+        # 2026-10-21 新增。与上面那条配套: **只跑一次正常路径证明不了门禁
+        # 有效** —— 恒绿的旧代码同样会绿。必须是「改坏 -> 必须红」, 且红在
+        # 正确的理由上。
+        #
+        # 变异用例(7 个, 全部在 $TMPDIR 下的副本里做, 不碰仓库; 跑完校验
+        # 仓库内被测文件 SHA256 未变):
+        #   对照组   1: 未改动的清单 -> exit 0
+        #   注入缺陷 4: 重复 resource id / 悬空键 / 悬空 Secret 名 /
+        #               被引用的 Secret 定义消失 -> 全部 exit 1
+        #   解析退化 2: 一个 secretKeyRef 都解析不出来 / kubectl 缺失
+        #               -> exit 2 (INCONCLUSIVE), **不是** exit 0
+        # 最后一组最关键: 门禁若在「什么都没解析出来」时报 OK, 它就是一个在
+        # 任何输入下都绿的检查, 比没有检查更坏。
+        shell: pwsh
+        run: pwsh -NoProfile -File ./scripts/test-check-deploy-secrets.ps1
 
   dist-linux:
     name: Distributable (linux-x64)
