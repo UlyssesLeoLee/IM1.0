@@ -11,3 +11,23 @@ resources:
   - ingress.yaml
   - secrets-template.yaml   # 实际用 sealed-secrets 替换
   - migrate-job.yaml
+
+# 镜像仓库 owner 覆盖。
+#
+# 2026-10-18 新增。此前 im-gateway.yaml / migrate-job.yaml 里写的是
+# `ghcr.io/yourorg/im1.0-*` —— 一个**从未替换过的占位符**。而
+# .github/workflows/release.yml 产出的 tag 是
+# `ghcr.io/${{ github.repository_owner }}/im1.0-*`, 即本仓 owner
+# (`UlyssesLeoLee`)。两者对不上, 于是这份清单即使被 apply 也会卡在
+# ImagePullBackOff: 去拉一个谁都没推过的仓库。
+#
+# 用 kustomize 的 `images:` 覆盖而不是直接改 yaml 里的字符串:
+#   - 原始清单保持 owner 无关, 换 owner 时只改这一处;
+#   - grep 清单时看到的仍是占位符, 不会误以为已指向真实仓库。
+images:
+  - name: ghcr.io/yourorg/im1.0-im-gateway
+    newName: ghcr.io/UlyssesLeoLee/im1.0-im-gateway
+    newTag: latest
+  - name: ghcr.io/yourorg/im1.0-im-migrate
+    newName: ghcr.io/UlyssesLeoLee/im1.0-im-migrate
+    newTag: latest
