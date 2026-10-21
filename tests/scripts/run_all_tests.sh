@@ -132,11 +132,23 @@ if [[ "$SKIP_ST" != "1" ]]; then
         RESULTS+=("ST|${ST_STATUS}|0|0|${ST_LOG}")
     else
         log "[ST] im-gateway binary = $GW_BIN"
-        IM_GATEWAY__HTTP__BIND="0.0.0.0:18080" \
-        IM_GATEWAY__WS__BIND="0.0.0.0:18081" \
-        IM_GATEWAY__GRPC__BIND="0.0.0.0:19001" \
-        IM_GATEWAY__DB__DSN="postgres://postgres@127.0.0.1:5555/im1dev" \
-        IM_GATEWAY__AUTH__JWT_SECRET="${IM_TEST_JWT_SECRET:-test-only-do-not-use-in-prod}" \
+        # 这些变量名就是 im-gateway 的**全部**配置来源
+        # (`crates/im-common/src/config.rs::AppConfig::load_from_paths` 把每个
+        # `IM_` 前缀变量小写成 TOML 键再 `extract::<AppConfig>()`)。
+        #
+        # 2026-10-21 修复: 此前这里设的是 `IM_GATEWAY__HTTP__BIND` /
+        # `IM_GATEWAY__DB__DSN` / `IM_GATEWAY__AUTH__JWT_SECRET` 一类**从未存在过**
+        # 的名字。它们会被静默丢弃(serde 无 `deny_unknown_fields`), 而 4 个必填
+        # 字段(`postgres_url` / `jwt_signing_keys` / `refresh_pepper` /
+        # `event_publisher`)一个都填不上 -> 网关 `exit(78)` -> ST 永远 FAIL。
+        # 契约来源: `83ec871` (D-1 AppConfig::load()); 本脚本写成于 `a612adb`
+        # (2026-08-31), **比契约早**, 此后从未跟进。
+        IM_HTTP_PORT=18080 \
+        IM_POSTGRES_URL="${IM_TEST_DATABASE_URL:-postgres://postgres@127.0.0.1:5555/im1dev}" \
+        IM_JWT_SIGNING_KEYS='[{"kid":"v1","key":"test-only-do-not-use-in-prod","active":true}]' \
+        IM_REFRESH_PEPPER="test-only-do-not-use-in-prod" \
+        IM_EVENT_PUBLISHER='{"kind":"stub","nats_url":""}' \
+        RUST_LOG="info,im_gateway=debug,sqlx=warn" \
         "$GW_BIN" >> "$ST_LOG" 2>&1 &
         GW_PID=$!
         # wait for /healthz
