@@ -162,7 +162,7 @@ if [[ "$SKIP_ST" != "1" ]]; then
         RUST_LOG="info,im_gateway=debug,sqlx=warn" \
         "$GW_BIN" >> "$ST_LOG" 2>&1 &
         GW_PID=$!
-        # wait for /healthz
+        # wait for /healthz, then probe /readyz as well
         ST_EXIT=1
         for i in {1..30}; do
             sleep 0.5
@@ -176,6 +176,23 @@ if [[ "$SKIP_ST" != "1" ]]; then
                 break
             fi
         done
+        # /readyz —— 它**真的去探 PG**(`health.rs`: liveness 刻意不碰任何依赖,
+        # 只有 readiness 才探), 所以它才是「网关确实连上了本层用的那个库」的证据。
+        # 只探 /healthz 的话, 一个连不上库的网关照样「活着」, ST 层会报 PASS 而
+        # 什么也没证明 —— 2026-10-21 起两侧都探(与 `run_all_tests.ps1` 对齐)。
+        #
+        # `kind=stub` 时事件发布器**不**阻断 readiness
+        # (`PublisherReadiness::StubByConfiguration` 的 `is_ready()` 恒 true),
+        # 但 `checks.nats` 会报 `ok_stub_events_not_delivered` —— 不撒谎报 ok,
+        # 也不滥罚 503。
+        if [[ $ST_EXIT -eq 0 ]]; then
+            if READY_BODY=$(curl -fsS "http://127.0.0.1:18080/readyz" 2>&1); then
+                log "  readyz OK: $READY_BODY"
+            else
+                log "  readyz FAILED: $READY_BODY"
+                ST_EXIT=1
+            fi
+        fi
         # stop
         kill "$GW_PID" 2>/dev/null || true
         wait "$GW_PID" 2>/dev/null || true
