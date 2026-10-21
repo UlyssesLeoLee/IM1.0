@@ -154,10 +154,28 @@ if [[ "$SKIP_ST" != "1" ]]; then
         # 用本脚本自己的 `$DATABASE_URL`(第 23 行), 与 IT 层**同一个库**。
         # 此前这里硬编码 `postgres://postgres@127.0.0.1:5555/im1dev` —— 与 IT 层
         # 用的库不是同一个, 于是 ST 层在对着一个不存在的库起网关。
+        # JWT 密钥: 与 `start_im_gateway_mock.ps1` 侧**语义对齐**(此前 .sh 侧
+        # 两处都缺, 属同一类缺陷只修了一半):
+        #   ① **读 `IM_TEST_JWT_SECRET`** —— 此前 .sh 侧把这个变量**完全忽略**,
+        #      用户在 .sh 路径下设了它, 却静默不生效(与本仓反复修掉的
+        #      「看起来配好了」的静默失效同型);
+        #   ② **转义 `\` 与 `"`** —— 密钥里出现任一者, 拼出来的就不是合法 JSON,
+        #      `config.rs::env_value_to_toml` 的 JSON 透传分支会解析失败 ->
+        #      `AppConfig::load()` 失败 -> 网关 exit(78) -> ST 层 FAIL。
+        #      bash 的参数展开替换是**从左到右**的, 故先 `\` 后 `"`。
+        #
+        # 注: `IM_REFRESH_PEPPER` / `IM_POSTGRES_URL` 是**普通字符串**, 不需要
+        # shell 侧转义 —— `config.rs::env_value_to_toml` 走的是 TOML basic string
+        # 分支, 由 Rust 侧负责转义 `\` 与 `"`。只有**以 `[` / `{` 开头**的值
+        # (即 `IM_JWT_SIGNING_KEYS` 这种 JSON) 才必须在拼之前先转义成合法 JSON。
+        jwt_secret="${IM_TEST_JWT_SECRET:-test-only-do-not-use-in-prod}"
+        jwt_secret_escaped=${jwt_secret//\\/\\\\}
+        jwt_secret_escaped=${jwt_secret_escaped//\"/\\\"}
+        refresh_pepper="${IM_TEST_REFRESH_PEPPER:-test-only-do-not-use-in-prod}"
         IM_HTTP_PORT=18080 \
         IM_POSTGRES_URL="$DATABASE_URL" \
-        IM_JWT_SIGNING_KEYS='[{"kid":"v1","key":"test-only-do-not-use-in-prod","active":true}]' \
-        IM_REFRESH_PEPPER="test-only-do-not-use-in-prod" \
+        IM_JWT_SIGNING_KEYS='[{"kid":"v1","key":"'"$jwt_secret_escaped"'","active":true}]' \
+        IM_REFRESH_PEPPER="$refresh_pepper" \
         IM_EVENT_PUBLISHER='{"kind":"stub","nats_url":""}' \
         RUST_LOG="info,im_gateway=debug,sqlx=warn" \
         "$GW_BIN" >> "$ST_LOG" 2>&1 &
