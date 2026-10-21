@@ -21,7 +21,12 @@ param(
     # 里唯一的 `.bind(("0.0.0.0", http_port))`。WS 端点挂在**同端口**的 `/v1/ws`
     # (见 main.rs 的 `web::scope("/v1").configure(http::configure)` 与
     # `http/openapi_contract.rs` 的路由表), 且当前构建**没有 gRPC listener**
-    # (全 crate 搜不到 tonic / `Server::builder`)。
+    # (可复核凭据: 全部 `crates/**/*.rs` 里 `Server::builder` / `.serve(` /
+    # `tonic::transport` **0 命中** -> 没有任何 gRPC server 被启动; 且
+    # `crates/im-gateway/Cargo.toml` **不直接依赖 tonic**。注: `tonic` 在仓内
+    # 确实存在, 但只作为 `crates/im-proto` 的 protobuf **代码生成**依赖
+    # (`crates/im-proto/build.rs:6` 的 `tonic_build::configure()`),
+    # 不构成运行时 gRPC listener)。
     #
     # 故这两个端口**不会被监听、也不会被传给网关**; 继续对外宣称 18081/19001
     # 只会让 WS/gRPC 探针去连一个不存在的端口。
