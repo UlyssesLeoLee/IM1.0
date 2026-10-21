@@ -143,8 +143,11 @@ if [[ "$SKIP_ST" != "1" ]]; then
         # `event_publisher`)一个都填不上 -> 网关 `exit(78)` -> ST 永远 FAIL。
         # 契约来源: `83ec871` (D-1 AppConfig::load()); 本脚本写成于 `a612adb`
         # (2026-08-31), **比契约早**, 此后从未跟进。
+        # 用本脚本自己的 `$DATABASE_URL`(第 23 行), 与 IT 层**同一个库**。
+        # 此前这里硬编码 `postgres://postgres@127.0.0.1:5555/im1dev` —— 与 IT 层
+        # 用的库不是同一个, 于是 ST 层在对着一个不存在的库起网关。
         IM_HTTP_PORT=18080 \
-        IM_POSTGRES_URL="${IM_TEST_DATABASE_URL:-postgres://postgres@127.0.0.1:5555/im1dev}" \
+        IM_POSTGRES_URL="$DATABASE_URL" \
         IM_JWT_SIGNING_KEYS='[{"kid":"v1","key":"test-only-do-not-use-in-prod","active":true}]' \
         IM_REFRESH_PEPPER="test-only-do-not-use-in-prod" \
         IM_EVENT_PUBLISHER='{"kind":"stub","nats_url":""}' \
