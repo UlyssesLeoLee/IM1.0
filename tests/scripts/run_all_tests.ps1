@@ -171,20 +171,56 @@ if (-not $SkipSt) {
             $stExit = 0  # do not fail regression on missing binary
         } else {
             Log "[ST] im-gateway binary = $candidate"
+            # 把编排器自己的 `$DatabaseUrl` 拆成 ST 脚本要的四个分量。
+            #
+            # 2026-10-21 实测: 此前这里调 `start_im_gateway_mock.ps1 -WaitForReady`
+            # **不传任何 DB 参数**, 于是网关用的是那个脚本自己的默认值
+            # (`postgres@127.0.0.1:5555/im1test_<user>`) —— 与本编排器 IT 层
+            # 实际用的库(`$DatabaseUrl`, 默认
+            # `postgres://leo19@127.0.0.1:5544/postgres`)**不是同一个**。
+            # ST 层于是在对着一个不存在的库起网关: 修好 env 变量接线之后, 它会从
+            # 「exit(78) 配置加载失败」变成「连不上库而启动失败」—— 两种失败都让
+            # ST 层无意义, 但根因不同, 所以不能靠「上一个错没了」来判断修好了。
+            $dbUri = [System.Uri]$DatabaseUrl
+            $stDbArgs = @{
+                DbHost = $dbUri.Host
+                DbPort = $dbUri.Port
+                DbName = $dbUri.AbsolutePath.TrimStart('/')
+                DbUser = if ($dbUri.UserInfo) { ($dbUri.UserInfo -split ':')[0] } else { "postgres" }
+            }
+            Log ("  st db        = {0}@{1}:{2}/{3}" -f $stDbArgs.DbUser, $stDbArgs.DbHost, $stDbArgs.DbPort, $stDbArgs.DbName)
             try {
-                & (Join-Path $PSScriptRoot "start_im_gateway_mock.ps1") -WaitForReady 2>&1 | Tee-Object -FilePath $stLogFile | Out-Null
+                & (Join-Path $PSScriptRoot "start_im_gateway_mock.ps1") -WaitForReady @stDbArgs 2>&1 | Tee-Object -FilePath $stLogFile | Out-Null
                 # health check
                 try {
                     $health = Invoke-WebRequest -Uri "http://127.0.0.1:18080/healthz" -UseBasicParsing -TimeoutSec 5
                     Log ("  healthz status: {0}" -f $health.StatusCode)
+                    Log ("  healthz body  : {0}" -f $health.Content)
                     $stExit = 0
                 } catch {
                     Log ("  healthz FAILED: {0}" -f $_.Exception.Message)
                     $stExit = 1
                 }
+                # readyz —— 它**真的去探 PG**(`health.rs` 里 liveness 刻意不碰任何
+                # 依赖, 只有 readiness 才探), 所以它才是「网关确实连上了 IT 层
+                # 那个库」的证据。只探 healthz 的话, 一个连不上库的网关照样
+                # 「活着」, ST 层会报 PASS 而什么也没证明。
+                #
+                # 事件发布器那一项: `kind=stub` 时 `is_ready()` 为 true
+                # (`PublisherReadiness::StubByConfiguration`), 故 stub 部署下
+                # readyz 仍是 200, `checks.nats` 报 `ok_stub_events_not_delivered`。
+                try {
+                    $ready = Invoke-WebRequest -Uri "http://127.0.0.1:18080/readyz" -UseBasicParsing -TimeoutSec 5
+                    Log ("  readyz status: {0}" -f $ready.StatusCode)
+                    Log ("  readyz body  : {0}" -f $ready.Content)
+                    if ($stExit -eq 0 -and $ready.StatusCode -ne 200) { $stExit = 1 }
+                } catch {
+                    Log ("  readyz FAILED: {0}" -f $_.Exception.Message)
+                    $stExit = 1
+                }
                 $stStatusLocal = if ($stExit -eq 0) { "PASS" } else { "FAIL" }
                 $stDur = (Get-Date) - $stStart
-                Add-Result "ST" $stStatusLocal $stExit $stDur.TotalSeconds $stLogFile "healthz check"
+                Add-Result "ST" $stStatusLocal $stExit $stDur.TotalSeconds $stLogFile "healthz + readyz check"
             } finally {
                 Log "[ST] stopping im-gateway"
                 & (Join-Path $PSScriptRoot "stop_im_gateway.ps1") -Force 2>&1 | Tee-Object -FilePath $stLogFile -Append | Out-Null
