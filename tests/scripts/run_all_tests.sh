@@ -116,11 +116,19 @@ if [[ "$SKIP_ST" != "1" ]]; then
     ST_LOG="${LOGS_DIR}/st-${STAMP}.log"
 
     GW_BIN=""
+    # `.exe` 变体是**必须**的: 在 Windows 上(Git Bash / WSL 跑本脚本)cargo 产出
+    # 的是 `im-gateway.exe`, 而 `[[ -x ".../im-gateway" ]]` 对不存在的文件恒为
+    # 假 —— 于是 `GW_BIN` 永远是空, ST 层**恒**被判 INCONCLUSIVE, 一次都没真跑过。
+    # (纯 Linux 上没有 `.exe`, 故两个变体都留着, 不影响原有行为。)
     for cand in \
         "${REPO_ROOT}/target/release/im-gateway" \
+        "${REPO_ROOT}/target/release/im-gateway.exe" \
         "${REPO_ROOT}/target/debug/im-gateway" \
+        "${REPO_ROOT}/target/debug/im-gateway.exe" \
         "/e/DevCache/cargo/target/im1.0/debug/im-gateway" \
-        "/e/DevCache/cargo/target/im1.0/release/im-gateway" ; do
+        "/e/DevCache/cargo/target/im1.0/debug/im-gateway.exe" \
+        "/e/DevCache/cargo/target/im1.0/release/im-gateway" \
+        "/e/DevCache/cargo/target/im1.0/release/im-gateway.exe" ; do
         if [[ -x "$cand" ]]; then GW_BIN="$cand"; fi
     done
 
