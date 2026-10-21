@@ -130,13 +130,31 @@ if ($WaitForReady) {
     Write-Host "[start_im_gateway_mock] starting (wait-for-ready)..."
     $proc = Start-Process -FilePath $candidate -PassThru -NoNewWindow
     $readyDeadline = (Get-Date).AddSeconds(15)
+    # 端口到底开没开, 必须**记下来**再下结论。
+    #
+    # 2026-10-21 修复: 此前这个循环无论走没走到 `break`, 都会打印
+    # 「ready. pid=...」—— 15 秒内端口没开(比如 18080 被占、或网关卡在连 PG)
+    # 时, 脚本照样报「就绪」。那是一条**没有任何证据支撑的**成功声明:
+    # 「ready」这个词本身就是承诺「可以连了」。
+    #
+    # 不抛错的代价: 人看日志会以为网关起来了, 而真正的检查(healthz 探针)
+    # 要等到调用方那一层才发生 —— 中间这一段是**空窗**。故这里改成:
+    # 没开就明确抛错。
+    $portOpen = $false
     while ((Get-Date) -lt $readyDeadline) {
         if ($proc.HasExited) { throw "im-gateway exited prematurely (code=$($proc.ExitCode))" }
         if (Test-NetConnection -ComputerName 127.0.0.1 -Port $HttpPort -InformationLevel Quiet -WarningAction SilentlyContinue) {
             Write-Host "[start_im_gateway_mock] http port $HttpPort is open"
+            $portOpen = $true
             break
         }
         Start-Sleep -Milliseconds 500
+    }
+    if (-not $portOpen) {
+        # 顺手把进程收掉: 留着它只会占着端口, 让下一次重试也失败。
+        if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+        throw ("im-gateway 在 {0}s 内没有在 http 端口 {1} 上监听(pid={2})。\
+               常见原因: 端口被占 / 连不上 DB(看上面的 exit 诊断) / 启动即崩。" -f 15, $HttpPort, $proc.Id)
     }
     Write-Host "[start_im_gateway_mock] ready. pid=$($proc.Id)"
     return $proc
