@@ -66,7 +66,8 @@ Write-Host "[start_im_gateway_mock] using binary: $candidate"
 #   - `crates/im-common/src/config.rs::AppConfig::load_from_paths` 把**每一个**
 #     以 `IM_` 开头的环境变量小写成 TOML 键(`IM_POSTGRES_URL` -> `postgres_url`),
 #     合并进 figment 后 `extract::<AppConfig>()`。
-#   - serde 未加 `deny_unknown_fields`(全仓无此属性, 见 gap-ledger §1.x), 故
+#   - serde 未加 `deny_unknown_fields`(全仓无此属性, 见 gap-ledger §1.17
+#     「清单里的环境变量名与 AppConfig 字段名对不上」), 故
 #     `IM_GATEWAY__DB__DSN` 这种**不存在的键被静默忽略** —— 不报错、不生效。
 #     这正是本仓反复修掉的那类「看起来配好了」的静默失效。
 #   - `AppConfig` 有 4 个字段**没有 serde default**:
