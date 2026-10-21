@@ -377,11 +377,16 @@ if (-not $SkipSt) {
         stamp      = $stamp
         repo       = $RepoRoot
         db         = $DatabaseUrl
-        skip_ut    = $SkipUt
-        skip_it    = $SkipIt
-        skip_st    = $SkipSt
-        skip_build = $SkipBuild
-        keep_db    = $KeepDb
+        # 2026-10-21 订正: `[switch]` 参数直接丢给 `ConvertTo-Json` 会被序列化成
+        # `{"IsPresent": true}` 这种**对象** —— 一个「是不是跳过」的**标量**字段,
+        # 长成了一棵子树。消费方(CI / 其它脚本)要的是 true/false,
+        # 拿到对象就得写 `$j.skip_ut.IsPresent`, 极易写错成 `$j.skip_ut` 直接当布尔用。
+        # 显式转成布尔: `[bool]` 对 SwitchParameter 取的是 IsPresent 本身。
+        skip_ut    = [bool]$SkipUt
+        skip_it    = [bool]$SkipIt
+        skip_st    = [bool]$SkipSt
+        skip_build = [bool]$SkipBuild
+        keep_db    = [bool]$KeepDb
         overall    = $overallStatus
         fatal      = $fatalMessage
         layers     = @($results | ForEach-Object { @{ layer=$_.layer; status=$_.status; exit=$_.exit; duration_s=$_.duration_s; log=$_.log } })
