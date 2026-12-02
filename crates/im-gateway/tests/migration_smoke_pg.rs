@@ -40,9 +40,15 @@ use sqlx::postgres::PgPoolOptions;
 use sqlx::Row;
 use std::env;
 
-/// 14 张表 (ImSpec §1.1 / aux-02 §F.1-F.14)。与 `migration_smoke.rs` 的
+/// 15 张表 (ImSpec §1.1 / aux-02 §F.1-F.15)。与 `migration_smoke.rs` 的
 /// `EXPECTED_TABLES` 必须保持一致 —— 那边的静态检查保证 SQL 里有 CREATE TABLE,
 /// 这边保证 SQL 真的在 PG 上建出了表。
+///
+/// (2026-10-21 订正: 此前此处写「14 张表」, 而下面这个列表是 **15** 项 ——
+///  0008(DLQ 长留存层)加进来时改了列表却没改这句计数。计数与列表脱钩,
+///  读者按「14」去核对会以为少了一张表。
+///  15 = 0001 的 3 张(tenants/games/environments) + 0002 的 2 张 +
+///  0003 的 2 张 + 0004 的 4 张 + 0005 的 2 张 + 0006 的 1 张 + 0008 的 1 张。)
 const EXPECTED_TABLES: &[&str] = &[
     "tenants",
     "games",

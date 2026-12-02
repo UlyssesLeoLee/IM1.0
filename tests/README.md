@@ -192,8 +192,10 @@ pwsh tests/scripts/run_all_tests.ps1
 5. **setup_test_db.ps1 用 superuser `postgres`**: 未建应用专用 user (`im_test_app`);生产前需收紧 (Test-3 阶段)。
 6. **psql 工具链**已在 PATH 假设;**本机确认**该假设后**未实测执行** `setup_test_db.ps1` (per "不写运行代码"硬约束)。
 7. **start_im_gateway_mock.ps1 未实测启动**: 仅当 `target/release/im-gateway.exe` 或 `target/debug/im-gateway.exe` 存在时才执行,否则优雅退出。[ULYS-138] 强化: run_all_tests.ps1 自动从 `target/{debug,release}/im-gateway.exe` + `E:/DevCache/cargo/target/im1.0/{debug,release}/im-gateway.exe` 4 个候选查找, 找不到时 Layer 3 = INCONCLUSIVE 而非 fail。
-8. **im-gateway 端口假设** 18080/18081/19001 — 若 im-gateway 实际默认端口不同,需在 Test-3 阶段对齐。
-9. **[ULYS-138] ST 层暂仅含 healthz smoke**: 完整的 WS/gRPC/REST 协议层 ST 需在 im-gateway 实装 WS / 完整 REST handler 后 (C-9 / C-11) 才能跑;当前 im-gateway 仅放骨架。当前 ST = 仅起 binary → 等 → curl /healthz → 停。
+8. **im-gateway 只有**一个**监听端口: 18080**。2026-10-21 实测纠正: 此前此处写的「端口假设 18080/18081/19001」是**已被证伪的旧事实** —— `crates/im-gateway/src/main.rs` 里只有唯一的 `.bind(("0.0.0.0", http_port))`,故 **WS 与 HTTP 同端口**(WS 端点 = `ws://127.0.0.1:18080/v1/ws`);当前构建**没有 gRPC listener**。**18081 与 19001 上没有任何东西** —— 去连它们只会得到连接被拒。端口由 `IM_HTTP_PORT` 决定。
+   「没有 gRPC listener」的可复核凭据(三条, 照着做能自己验): ① 全部 `crates/**/*.rs` 里 `Server::builder` / `.serve(` / `tonic::transport` **0 命中** —— 没有任何 gRPC server 被启动; ② `crates/im-gateway/src/main.rs` 是全仓**唯一**的 `.bind(("0.0.0.0", http_port))`; ③ `crates/im-gateway/Cargo.toml` **不直接依赖 tonic**(只依赖 `im-proto` / `im-protocol`)。
+   (注: `tonic` 在仓内确实存在, 但只作为 `crates/im-proto` 的 **protobuf 代码生成**依赖 —— `crates/im-proto/build.rs:6` 的 `tonic_build::configure()`; 它**不构成**运行时 gRPC listener。所以「仓里没有 tonic」是错的说法, 「没有任何 gRPC server 被启动」才是对的。)
+9. **[ULYS-138] ST 层 = healthz + readyz 两侧都探**: 完整的 WS/gRPC/REST 协议层 ST 需在 im-gateway 实装 WS / 完整 REST handler 后 (C-9 / C-11) 才能跑;当前 im-gateway 仅放骨架。当前 ST = 起 binary → 等端口真的开 → curl **/healthz**(liveness,刻意不碰任何依赖) + curl **/readyz**(readiness,真去探 PG)→ 停。**只探 healthz 证明不了「连上了库」** —— 一个连不上库的网关照样「活着」, 那正是「报绿但什么也没证明」的那一类(2026-10-21 起两侧都探)。
 10. **[ULYS-138] IT 层依赖 PG 18.6**: run_it.{ps1,sh} 假定 PG 在 `postgres://leo19@127.0.0.1:5544/postgres`(per scripts/init-pg18-b1.sh)。若 PG 未启,IT 会失败, 整层失败不会让 UT 也失败 (UT 在前且独立)。
 
 ## 6. 协议引用 (禁止改写, 仅引用)

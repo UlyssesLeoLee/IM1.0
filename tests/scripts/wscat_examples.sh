@@ -4,12 +4,21 @@
 #
 # Platform: WSL / Git Bash / macOS / Linux.
 #          NOT PowerShell (see tests/scripts/*.ps1 for Windows).
-#          On Windows use:  wscat -c ws://127.0.0.1:18081/ws
+#          On Windows use:  wscat -c ws://127.0.0.1:18080/v1/ws
+#
+# 2026-10-21 修正 (端口与路径两处都错了):
+#   - 端口: im-gateway 当前只有**一个** listener —— `crates/im-gateway/src/main.rs`
+#     里唯一的 `.bind(("0.0.0.0", http_port))`。WS **与 HTTP 同端口**, 没有独立的
+#     18081 listener。此前本脚本连 18081, 必然连不上。
+#   - 路径: 真实路径是 `/v1/ws`(`http/mod.rs` 的 scope 嵌套已修, 见该文件
+#     2026-10-03 的注释; `docs/api/openapi.json` 亦记为 `/v1/ws`)。此前的 `/ws`
+#     是**规范未裁决**的那一版(`aux-13` 写 `/ws`, 见 gap-ledger §1.22), 但代码
+#     事实是 `/v1/ws`。
 #
 # Prereqs (manual install — script does NOT auto-install):
 #   - Node.js 18+ on PATH
 #   - wscat globally:   npm i -g wscat
-#   - im-gateway running locally on port 18081
+#   - im-gateway running locally on port 18080
 #     (tests/scripts/start_im_gateway_mock.ps1 -WaitForReady)
 #
 # Usage:
@@ -31,7 +40,7 @@ set -euo pipefail
 
 TOKEN="${1:-$(jq -r .access_token tests/data/rest/login_response.json)}"
 CONV_ID="${2:-7c9e6679-7425-40de-944b-e07fc1f90ae7}"
-WS_URL="${WS_URL:-ws://127.0.0.1:18081/ws}"
+WS_URL="${WS_URL:-ws://127.0.0.1:18080/v1/ws}"
 
 # ---- Pre-flight checks (do NOT install; fail loudly if missing) -------------
 if ! command -v wscat >/dev/null 2>&1; then

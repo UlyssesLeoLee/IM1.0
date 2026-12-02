@@ -315,7 +315,14 @@ async fn clean_target_accepts_a_completely_empty_database() {
     assert_eq!(r, Ok(true), "全新空库没有任何东西可丢, 必须放行");
 }
 
-/// 状态 2: 被迁移系统管着的库(7 条历史)→ 可以跑
+/// 状态 2: 被迁移系统管着的库(8 条历史)→ 可以跑
+///
+/// (2026-10-21 订正: 此前此处写「7 条历史」—— 那是 0008 加入**之前**的数。
+///  同一个文件里 `line 177` 的断言早已是 8, 于是这句话与紧邻的断言互相矛盾。
+///  与其再写死一个会过期的数字, 不如指向**唯一的真相来源**: 迁移历史表里
+///  `success` 的行数 —— 也就是 `migrations/` 目录下 `.sql` 文件的份数。
+///  下面的 `probe` 用 8 断言, 改迁移份数时它会提醒; 这句注释则说明「历史条数」
+///  指的是什么。)
 #[tokio::test]
 async fn clean_target_accepts_a_migrated_database() {
     let Some(r) = in_scratch_db(scenario_migrated).await else {
