@@ -97,7 +97,12 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
                 "/{id}/read",
                 actix_web::web::post().to(message_actions::mark_read),
             )
-            .route("/{id}/members", actix_web::web::get().to(members::list)),
+            .route("/{id}/members", actix_web::web::get().to(members::list))
+            .route("/{id}/star", actix_web::web::post().to(conversations::star))
+            .route(
+                "/{id}/star",
+                actix_web::web::delete().to(conversations::unstar),
+            ),
     );
 
     // 好友关系 (IM-REL-001 / MOD-FR-001) — 2026-10-03 实装
