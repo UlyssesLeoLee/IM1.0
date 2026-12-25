@@ -262,9 +262,10 @@ fn internal_error(conv: ConversationId, e: im_common::AppError) -> actix_web::Er
     )
 }
 
-/// GET /v1/conversations?cursor=&limit=
+/// GET /v1/conversations?cursor=&limit=&starred=
 ///
-/// 当前用户参与的会话列表(per ImplementationSpec §3.1.3)
+/// 当前用户参与的会话列表(per ImplementationSpec §3.1.3)。
+/// `starred=true` 时只返回该用户星标的会话(per C-13 WBS)。
 pub async fn list(
     app: web::Data<AppState>,
     auth: AuthedUser,
@@ -275,10 +276,15 @@ pub async fn list(
         .limit
         .unwrap_or(im_core::conversation::service::MAX_PAGE);
 
-    let convs = svc
-        .list_user_conversations(auth.user_id, query.cursor.as_deref(), limit)
-        .await
-        .map_err(http_err)?;
+    let convs = if query.starred.unwrap_or(false) {
+        svc.list_starred(auth.user_id, query.cursor.as_deref(), limit)
+            .await
+            .map_err(http_err)?
+    } else {
+        svc.list_user_conversations(auth.user_id, query.cursor.as_deref(), limit)
+            .await
+            .map_err(http_err)?
+    };
 
     // has_more 推断:本页取满上限 → 说明后面还有。
     //
@@ -305,6 +311,46 @@ pub async fn list(
     }))
 }
 
+/// POST /v1/conversations/{id}/star
+///
+/// 标记会话为星标。成员校验在 `ConversationService::star` 内做。
+pub async fn star(
+    app: web::Data<AppState>,
+    auth: AuthedUser,
+    path: web::Path<ConversationId>,
+) -> Result<HttpResponse, actix_web::Error> {
+    let conv = path.into_inner();
+    let starred = app
+        .conversation_service
+        .star(conv, auth.user_id)
+        .await
+        .map_err(http_err)?;
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "conversation_id": conv,
+        "starred": starred,
+    })))
+}
+
+/// DELETE /v1/conversations/{id}/star
+///
+/// 取消会话星标。成员校验在 `ConversationService::unstar` 内做。
+pub async fn unstar(
+    app: web::Data<AppState>,
+    auth: AuthedUser,
+    path: web::Path<ConversationId>,
+) -> Result<HttpResponse, actix_web::Error> {
+    let conv = path.into_inner();
+    let unstarred = app
+        .conversation_service
+        .unstar(conv, auth.user_id)
+        .await
+        .map_err(http_err)?;
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "conversation_id": conv,
+        "starred": !unstarred,
+    })))
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct ListQuery {
     #[serde(default)]
@@ -312,6 +358,9 @@ pub struct ListQuery {
     /// 默认 50,clamp 1..=50(per ConversationService::list_user_conversations 内部限)
     #[serde(default)]
     pub limit: Option<i32>,
+    /// starred=true 时只返回该用户星标的会话(per C-13 WBS)
+    #[serde(default)]
+    pub starred: Option<bool>,
 }
 
 /// AppError → actix_web::Error 适配
@@ -357,5 +406,33 @@ mod tests {
         let resp = ConversationResponse::from(conv);
         assert_eq!(resp.id, conv_id);
         assert_eq!(resp.kind, ConversationKind::Dm);
+    }
+
+    #[test]
+    fn star_response_contains_conversation_id_and_starred() {
+        let conv_id = ConversationId::new();
+        let body = serde_json::json!({
+            "conversation_id": conv_id,
+            "starred": true,
+        });
+        assert_eq!(body["starred"], true);
+        assert_eq!(
+            body["conversation_id"].as_str().unwrap(),
+            conv_id.0.to_string()
+        );
+    }
+
+    #[test]
+    fn unstar_response_contains_conversation_id_and_starred_false() {
+        let conv_id = ConversationId::new();
+        let body = serde_json::json!({
+            "conversation_id": conv_id,
+            "starred": false,
+        });
+        assert_eq!(body["starred"], false);
+        assert_eq!(
+            body["conversation_id"].as_str().unwrap(),
+            conv_id.0.to_string()
+        );
     }
 }

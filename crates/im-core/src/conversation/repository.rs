@@ -182,4 +182,23 @@ pub trait ConversationRepository: Send + Sync {
 
     async fn list_members(&self, conv: ConversationId)
         -> Result<Vec<ConversationMember>, AppError>;
+
+    /// 标记会话为星标(幂等:已星标则无操作,返回 false)
+    async fn star_conversation(&self, user: UserId, conv: ConversationId)
+        -> Result<bool, AppError>;
+
+    /// 取消会话星标(幂等:未星标则无操作,返回 false)
+    async fn unstar_conversation(
+        &self,
+        user: UserId,
+        conv: ConversationId,
+    ) -> Result<bool, AppError>;
+
+    /// 用户星标会话列表,按 starred_at DESC 排序(keyset 分页)
+    async fn list_starred_for_user(
+        &self,
+        user: UserId,
+        cursor: Option<&str>,
+        limit: i32,
+    ) -> Result<Vec<Conversation>, AppError>;
 }

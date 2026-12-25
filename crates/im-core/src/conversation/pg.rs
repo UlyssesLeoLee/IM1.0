@@ -359,6 +359,83 @@ impl ConversationRepository for PgConversationRepository {
         .map_err(|e| AppError::Internal(anyhow::anyhow!("sqlx: {}", e)))?;
         Ok(rows.into_iter().map(MemberRow::into_member).collect())
     }
+
+    async fn star_conversation(
+        &self,
+        user: UserId,
+        conv: ConversationId,
+    ) -> Result<bool, AppError> {
+        let n = sqlx::query(
+            r#"
+            INSERT INTO conversation_stars (user_id, conversation_id, starred_at)
+            VALUES ($1, $2, NOW())
+            ON CONFLICT (user_id, conversation_id) DO NOTHING
+            "#,
+        )
+        .bind(user.0)
+        .bind(conv.0)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| AppError::Internal(anyhow::anyhow!("sqlx star_conversation: {}", e)))?
+        .rows_affected();
+        Ok(n > 0)
+    }
+
+    async fn unstar_conversation(
+        &self,
+        user: UserId,
+        conv: ConversationId,
+    ) -> Result<bool, AppError> {
+        let n = sqlx::query(
+            r#"
+            DELETE FROM conversation_stars
+            WHERE user_id = $1 AND conversation_id = $2
+            "#,
+        )
+        .bind(user.0)
+        .bind(conv.0)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| AppError::Internal(anyhow::anyhow!("sqlx unstar_conversation: {}", e)))?
+        .rows_affected();
+        Ok(n > 0)
+    }
+
+    async fn list_starred_for_user(
+        &self,
+        user: UserId,
+        cursor: Option<&str>,
+        limit: i32,
+    ) -> Result<Vec<Conversation>, AppError> {
+        let limit = limit.clamp(1, 200) as i64;
+        let cursor = cursor.map(super::cursor::decode).transpose()?;
+
+        let rows: Vec<ConvRow> = sqlx::query_as(
+            r#"
+            SELECT c.id, c.environment_id, c.kind, c.metadata, c.created_at
+            FROM conversations c
+            INNER JOIN conversation_stars s ON s.conversation_id = c.id
+            WHERE s.user_id = $1
+              AND (
+                    $2::bigint IS NULL
+                    OR (s.starred_at, c.id) < (
+                            'epoch'::timestamptz + $2::bigint * interval '1 microsecond',
+                            $3::uuid
+                       )
+                  )
+            ORDER BY s.starred_at DESC, c.id DESC
+            LIMIT $4
+            "#,
+        )
+        .bind(user.0)
+        .bind(cursor.map(|(ts, _)| ts.timestamp_micros()))
+        .bind(cursor.map(|(_, id)| id))
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| AppError::Internal(anyhow::anyhow!("sqlx: {}", e)))?;
+        Ok(rows.into_iter().map(ConvRow::into_conversation).collect())
+    }
 }
 
 // ============================================================================

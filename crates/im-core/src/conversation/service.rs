@@ -223,6 +223,32 @@ impl ConversationService {
     pub async fn get(&self, id: ConversationId) -> Result<Option<Conversation>, AppError> {
         self.repo.find_by_id(id).await
     }
+
+    /// 标记会话为星标。校验成员资格：非成员不可星标。
+    pub async fn star(&self, conv: ConversationId, user: UserId) -> Result<bool, AppError> {
+        if !self.repo.is_member(conv, user).await? {
+            return Err(AppError::Forbidden("not a conversation member".into()));
+        }
+        self.repo.star_conversation(user, conv).await
+    }
+
+    /// 取消会话星标。校验成员资格：非成员不可取消星标。
+    pub async fn unstar(&self, conv: ConversationId, user: UserId) -> Result<bool, AppError> {
+        if !self.repo.is_member(conv, user).await? {
+            return Err(AppError::Forbidden("not a conversation member".into()));
+        }
+        self.repo.unstar_conversation(user, conv).await
+    }
+
+    /// 用户星标会话列表,按 starred_at DESC 排序(keyset 分页)
+    pub async fn list_starred(
+        &self,
+        user: UserId,
+        cursor: Option<&str>,
+        limit: i32,
+    ) -> Result<Vec<Conversation>, AppError> {
+        self.repo.list_starred_for_user(user, cursor, limit).await
+    }
 }
 
 #[cfg(test)]
