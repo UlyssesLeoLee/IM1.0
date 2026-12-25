@@ -225,11 +225,7 @@ impl ConversationService {
     }
 
     /// 标记会话为星标。校验成员资格：非成员不可星标。
-    pub async fn star(
-        &self,
-        conv: ConversationId,
-        user: UserId,
-    ) -> Result<bool, AppError> {
+    pub async fn star(&self, conv: ConversationId, user: UserId) -> Result<bool, AppError> {
         if !self.repo.is_member(conv, user).await? {
             return Err(AppError::Forbidden("not a conversation member".into()));
         }
@@ -237,11 +233,7 @@ impl ConversationService {
     }
 
     /// 取消会话星标。校验成员资格：非成员不可取消星标。
-    pub async fn unstar(
-        &self,
-        conv: ConversationId,
-        user: UserId,
-    ) -> Result<bool, AppError> {
+    pub async fn unstar(&self, conv: ConversationId, user: UserId) -> Result<bool, AppError> {
         if !self.repo.is_member(conv, user).await? {
             return Err(AppError::Forbidden("not a conversation member".into()));
         }

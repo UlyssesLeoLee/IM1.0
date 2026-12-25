@@ -416,7 +416,10 @@ mod tests {
             "starred": true,
         });
         assert_eq!(body["starred"], true);
-        assert_eq!(body["conversation_id"].as_str().unwrap(), conv_id.0.to_string());
+        assert_eq!(
+            body["conversation_id"].as_str().unwrap(),
+            conv_id.0.to_string()
+        );
     }
 
     #[test]
@@ -427,6 +430,9 @@ mod tests {
             "starred": false,
         });
         assert_eq!(body["starred"], false);
-        assert_eq!(body["conversation_id"].as_str().unwrap(), conv_id.0.to_string());
+        assert_eq!(
+            body["conversation_id"].as_str().unwrap(),
+            conv_id.0.to_string()
+        );
     }
 }
