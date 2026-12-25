@@ -1,0 +1,27 @@
+{
+  "name": "im-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "IM1.0 Web 客户端 — WBS C-14 星标项目客户端入口 (lane-frontend-demo)",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "next": "^15.5.4",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@types/ws": "^8.18.0",
+    "typescript": "^5.8.0",
+    "vitest": "^3.2.0",
+    "ws": "^8.18.0"
+  }
+}
