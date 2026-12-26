@@ -147,13 +147,23 @@ async fn register_happy_path_returns_token_pair() {
         .expect("register should succeed");
 
     // 1. 拿到 access + refresh + user_id
-    assert!(!pair.access_token.0.is_empty(), "access_token should be non-empty");
-    assert!(!pair.refresh_token.0.is_empty(), "refresh_token should be non-empty");
+    assert!(
+        !pair.access_token.0.is_empty(),
+        "access_token should be non-empty"
+    );
+    assert!(
+        !pair.refresh_token.0.is_empty(),
+        "refresh_token should be non-empty"
+    );
     assert_eq!(pair.expires_in, 900, "expires_in matches access_ttl");
 
     // 2. access token 是 RS256 算法签发
     let header = jsonwebtoken::decode_header(&pair.access_token.0).expect("decode header");
-    assert_eq!(header.alg, Algorithm::RS256, "register must use RS256 (per C-3 验收)");
+    assert_eq!(
+        header.alg,
+        Algorithm::RS256,
+        "register must use RS256 (per C-3 验收)"
+    );
     assert_eq!(header.kid.as_deref(), Some("v1-rs256-test"));
 
     // 3. token claims 正确
@@ -167,14 +177,13 @@ async fn register_happy_path_returns_token_pair() {
 
     // 4. DeviceSession 已创建
     let p = pool().await;
-    let row: Option<(uuid::Uuid, Option<chrono::DateTime<chrono::Utc>>, String)> =
-        sqlx::query_as(
-            "SELECT id, revoked_at, refresh_token_hash FROM device_sessions WHERE user_id = $1",
-        )
-        .bind(pair.user_id.0)
-        .fetch_optional(&p)
-        .await
-        .expect("query device_sessions");
+    let row: Option<(uuid::Uuid, Option<chrono::DateTime<chrono::Utc>>, String)> = sqlx::query_as(
+        "SELECT id, revoked_at, refresh_token_hash FROM device_sessions WHERE user_id = $1",
+    )
+    .bind(pair.user_id.0)
+    .fetch_optional(&p)
+    .await
+    .expect("query device_sessions");
     let s = row.expect("DeviceSession row exists");
     assert!(s.1.is_none(), "session is active");
     assert!(!s.2.is_empty(), "refresh hash stored");
@@ -300,7 +309,10 @@ async fn register_weak_password_rejected() {
     .fetch_one(&p)
     .await
     .expect("count users");
-    assert_eq!(count, 0, "weak-password register attempts must not write any user");
+    assert_eq!(
+        count, 0,
+        "weak-password register attempts must not write any user"
+    );
 }
 
 /// C-3 边界补充: 非法 username(短 / 特殊字符)→ Validation error
