@@ -80,6 +80,11 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"
 # 2026-10-06: 量化 aux-06 A-001 / A-010 的 token 签发与校验, 并给「5s 缓存」
 # 这个未落地的规范优化量一个价。见 benches/auth_hotpath.rs。
 criterion = { workspace = true }
+# 2026-12-26 D-3 (ULYS-372): publish→consume roundtrip 用例要迭代
+# JetStream pull consumer 的 fetch batch(它实现 futures_core::Stream)。
+# futures 早已是 workspace 依赖且在 Cargo.lock 里(im-gateway / im-testkit
+# 在用), 这里只是把它变成 im-core 的**直接 dev 依赖**, 不新增任何 crate。
+futures = { workspace = true }
 
 [[bench]]
 name = "auth_hotpath"

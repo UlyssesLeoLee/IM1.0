@@ -1190,7 +1190,7 @@ right: 503`。
 
 ---
 
-### 1.19 事件总线是**静默 no-op** —— 每条领域事件都被丢弃, 而系统看起来完全正常 (2026-10-03 已改为可见)
+### 1.19 事件总线是**静默 no-op** —— 每条领域事件都被丢弃, 而系统看起来完全正常 (2026-10-03 已改为可见; 2026-12-26 D-3 关闭)
 
 做了一次全仓空转普查(搜 `todo!` / `unimplemented!` / `占位` / `placeholder` /
 `not yet implemented`), 大部分命中都已入台账且属有意保留。**唯一一条不在册的**
@@ -1245,10 +1245,32 @@ Ok(())
 该用例同时锁住两件容易漏的事: ① 计数真的在累加; ② 计数真的被挂到了
 `/metrics` 上(加了计数器却忘了暴露, 是同一种静默)。
 
-#### D-3 本身仍未实装
+#### D-3 已实装并关闭 (2026-12-26, ULYS-372)
 
-真 NATS 连接 + `async_nats` publish 需要一个可连的 NATS server 才能测。
-依赖 Docker Hub 恢复。WBS D-3 状态不变。
+真实实现已于 2026-10-04 落地 (见 §1.27): `connect` 真建连 +
+`get_or_create_stream`, `publish` 走 JetStream 并有界超时, 失败时
+`warn!` + `im_events_dropped_total` (只在真实失败时计数)。本条目
+「仍未实装」的结论就此失效。
+
+ULYS-372 (2026-12-26) 补齐收尾并关闭本条目:
+- 新增 publish→consume **roundtrip** 集成用例 (ephemeral pull consumer,
+  `DeliverPolicy::New`), 把 created/recalled/deleted 三个 topic 逐条取回,
+  断言 subject 与 payload 字节级一致 —— 原用例只断言 stream 消息数,
+  证明不了消费端能取回事件;
+- 新增 DLQ 留存期断言用例, 把 aux-08 §D.3 的「7 天」钉在 stream 配置上;
+- 新增 `scripts/start-nats-js.sh` / `stop-nats-js.sh`: Docker 优先
+  (与 CI test-integration 同参数), daemon 不可用时自动回退 GitHub
+  releases 官方 Windows 二进制原生跑 `-js` —— **不再依赖 Docker Hub 恢复**;
+- 真 NATS 验证 (端点 `nats://127.0.0.1:4222`, monitoring 8222):
+  `IM_REQUIRE_NATS=1` 集成用例通过, 零静默 skip。Docker 分支
+  (`nats:2.10.26-alpine --jetstream`) 与原生回退分支 (GitHub releases
+  官方 Windows 二进制) 均实测; 最终验证跑在原生分支 —— 验证期间
+  Docker Desktop daemon 宕掉, `scripts/start-nats-js.sh` 自动回退恢复,
+  回退路径实证必要且可用。
+
+注: `im.message.deleted` 目前无服务层生产者 (删除路径未实装, 状态机仅有
+deleted 终态); publisher 层支持该 topic, roundtrip 用例在 publisher 层
+直接验证。
 
 ---
 
@@ -3589,7 +3611,7 @@ Commit: `e0a1ba7`
 | 本机 `im_test` 库的 schema **不是用 `migrations/` 建的** | 手工建(或用更早版本 SQL 建), `_sqlx_migrations` 无有效记录。新 `im-migrate` 对它重放 0001, 报 `trigger "trg_environments_before_update" ... already exists`, 报错完全指不到原因; 更糟的是 sqlx 前缀 `while executing migration 1:` 让人误以为**迁移 1 写错了** | ✅ **已加迁移前检查** (2026-10-03): `im_migrate::is_clean_target` 判「业务表在 + 迁移历史空」时非 0 退出并给二选一处置指引。**该库本身未删**(它是本地测试依赖), 要么换新库, 要么备份后手工登记迁移历史。见 §1.21 |
 | CI 两个 job **不设 `IM_POSTGRES_URL`** | 只有 `DATABASE_URL`, 而 `im-migrate` 的 e2e 找不到变量就 `return` —— 静默跳过, 「跑过」与「没跑」从输出上无法区分 | ✅ **已修** (2026-10-03): `test-unit` / `test-integration` 均补 `IM_POSTGRES_URL`。**根治仍待 D-4**: im-gateway 那 26 个 e2e 的同类问题未动(见上表 §1.15 行) |
 | **Dockerfile 无法在本机构建验证** | 2026-10-03 实测: BuildKit 成功加载并解析 `Dockerfile`(语法有效), 但拉 `rust:1.98.1-slim-bookworm` 报 `registry-1.docker.io ... EOF` —— 与 GitHub 同一个代理问题, 且本地无 `rust:*` 缓存 | 与「推送本地 commit」同一个阻塞源: **本地代理掐断外网 registry**。代理恢复后跑 `docker build -t im1.0-im-gateway:local .` 即可验证。**本条不声称镜像可用** —— 只声称 Dockerfile 语法有效。见 §1.17 |
-| **`NatsEventPublisher` 是静默 no-op** (D-3) | `publish()` 只发一条 `debug!`(默认不可见)并返回 `Ok(())` —— 每条 `im.message.{created,recalled,deleted}` 都被丢弃, 而 aux-04 §B.4「publish 事件供其他 pod 同步」这条**不变量**从未被满足。返回值/日志/指标三条渠道都指向「正常」 | 2026-10-03 **已改为可见**: `warn!` 每次 + `/metrics` 暴露 `im_events_dropped_total`。**D-3 本身仍未实装** —— 需可连的 NATS server 才能测(依赖 Docker Hub 恢复)。见 §1.19 |
+| ~~**`NatsEventPublisher` 是静默 no-op** (D-3)~~ | `publish()` 只发一条 `debug!`(默认不可见)并返回 `Ok(())` —— 每条 `im.message.{created,recalled,deleted}` 都被丢弃, 而 aux-04 §B.4「publish 事件供其他 pod 同步」这条**不变量**从未被满足。返回值/日志/指标三条渠道都指向「正常」 | ✅ **已关闭** (2026-12-26, ULYS-372): 真实实现 2026-10-04 落地 (§1.27); 本轮补齐 publish→consume roundtrip 用例、DLQ 留存期断言与可复现 NATS 启动脚本 (`scripts/start-nats-js.sh`, Docker 优先 + GitHub releases 原生回退), 并对真 NATS 以 `IM_REQUIRE_NATS=1` 验证。见 §1.19 |
 | **WS 端点路径 `/ws` vs `/v1/ws`, 文档自相矛盾** | `aux-13` 的 wscat 样例与 `Observability.md §1.1.3` 写 `/ws`; `ImplementationSpec §3.2`、`138-dev-plan.md`、`ws/router.rs` 写 `/v1/ws`。**双层 scope 导致的 `/v1/ws/ws` 已修**(那两边都不是), 但这两者之间该选哪个仍未定 | **需规范所有者裁决**。本次按代码既有意图 + 仓内 REST 全在 `/v1` 下的惯例取 `/v1/ws`; 改判为 `/ws` 只需改 `ws/router.rs` 一行。见 §1.22 |
 | im-gateway 26 个 e2e 仍**静默跳过** | ~~需 D-4 后在 CI 挂 PG service container~~ | ✅ **已根治** (2026-10-03): `IM_REQUIRE_PG=1` 时连不上 PG 直接 panic, 已接到 3 处连接池构造点(`test_support::e2e_pool` / `auth_handlers::e2e_pool` / `tests/migration_smoke_pg::pool`), CI 两个 job 均设上。带该开关跑全量: 410 passed / 0 failed, **零静默跳过**。见 §1.22 |
 
