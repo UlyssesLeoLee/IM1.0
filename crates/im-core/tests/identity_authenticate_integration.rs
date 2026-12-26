@@ -110,7 +110,12 @@ async fn build_service() -> (
     let user_repo = PgUserRepository::new(pool().await); // pool 在调用方 await 后已就绪
     let device_repo = PgDeviceSessionRepository::new(pool().await);
     // IdentityService::new takes user_repo by value;move 进去
-    let svc = IdentityService::new(user_repo, device_repo, token_service.clone(), Default::default());
+    let svc = IdentityService::new(
+        user_repo,
+        device_repo,
+        token_service.clone(),
+        Default::default(),
+    );
     (svc, token_service)
 }
 
@@ -165,20 +170,17 @@ async fn authenticate_happy_path_issues_15min_token_pair() {
     let (sid_str, _raw) = refresh
         .split_once('.')
         .expect("refresh_token must have session_id.raw format");
-    let sid: Uuid = sid_str
-        .parse()
-        .expect("session_id must be a valid UUID");
+    let sid: Uuid = sid_str.parse().expect("session_id must be a valid UUID");
     assert_eq!(sid.to_string(), sid_str);
 
     // 5. device_sessions 表存在该 row 且未 revoke
     let p = pool().await;
-    let revoked_opt: Option<Option<chrono::DateTime<chrono::Utc>>> = sqlx::query_scalar(
-        "SELECT revoked_at FROM device_sessions WHERE id = $1",
-    )
-    .bind(sid)
-    .fetch_optional(&p)
-    .await
-    .expect("device_session lookup");
+    let revoked_opt: Option<Option<chrono::DateTime<chrono::Utc>>> =
+        sqlx::query_scalar("SELECT revoked_at FROM device_sessions WHERE id = $1")
+            .bind(sid)
+            .fetch_optional(&p)
+            .await
+            .expect("device_session lookup");
     let revoked_at = revoked_opt.expect("device_session row must exist");
     assert!(
         revoked_at.is_none(),
