@@ -20,6 +20,7 @@
 //!
 //! ```text
 //!   conversation_id ──▶ { conn_id, conn_id, ... }   (该会话的已鉴权成员连接)
+//!   user_id         ──▶ { conn_id, conn_id, ... }   (该用户的已鉴权连接, 多设备)
 //!   (全局)          ──▶ { conn_id, ... }            (全部已鉴权连接)
 //!   conn_id         ──▶ mpsc::Sender<Outbound>      (该连接自己的出站通道)
 //! ```
@@ -58,7 +59,7 @@ use std::sync::{Arc, RwLock};
 
 use tokio::sync::mpsc;
 
-use im_common::ids::ConversationId;
+use im_common::ids::{ConversationId, UserId};
 use im_protocol::content::MessageContent;
 use im_protocol::ws_frames::{ServerFrame, WireMessage};
 
@@ -100,6 +101,10 @@ struct Index {
     sinks: HashMap<ConnId, mpsc::Sender<Outbound>>,
     /// 会话 id -> 该会话的已鉴权成员连接
     by_conversation: HashMap<ConversationId, HashSet<ConnId>>,
+    /// 用户 id -> 该用户的已鉴权连接(`Audience::User` 的目标, 多设备同步)
+    ///
+    /// C-13/C-14: 星标是每用户私有状态, 只投给操作者本人的连接。
+    by_user: HashMap<UserId, HashSet<ConnId>>,
     /// 全部已鉴权连接(`Audience::All` 的目标)
     all_authed: HashSet<ConnId>,
 }
@@ -139,13 +144,18 @@ impl WsHub {
     ///
     /// `convs` 是**鉴权时快照**的成员会话集合 —— 与 `WsSession` 里那份同源,
     /// 所以接收侧的二次校验与索引的判断不会互相矛盾。
+    ///
+    /// `user` 用于 `Audience::User` 定向投递(C-13/C-14 星标帧): 同一用户的
+    /// 多条连接(多设备)都进同一个桶, 星标变更实时同步到所有设备。
     pub fn mark_authenticated(
         &self,
         conn: ConnId,
+        user: UserId,
         convs: impl IntoIterator<Item = ConversationId>,
     ) {
         let mut idx = self.write();
         idx.all_authed.insert(conn);
+        idx.by_user.entry(user).or_default().insert(conn);
         for c in convs {
             idx.by_conversation.entry(c).or_default().insert(conn);
         }
@@ -165,6 +175,10 @@ impl WsHub {
         }
         // 顺手回收空集合, 否则「进过 1 万个会话的连接断开」会留下 1 万个空桶
         idx.by_conversation.retain(|_, set| !set.is_empty());
+        for set in idx.by_user.values_mut() {
+            set.remove(&conn);
+        }
+        idx.by_user.retain(|_, set| !set.is_empty());
     }
 
     /// 向目标连接投递一帧, 返回**本次实际投递成功的连接数**
@@ -200,6 +214,15 @@ impl WsHub {
             let idx = self.read();
             match &audience {
                 Audience::Conversation(conv) => match idx.by_conversation.get(conv) {
+                    Some(set) => set
+                        .iter()
+                        .filter_map(|id| idx.sinks.get(id))
+                        .filter(|tx| !tx.is_closed())
+                        .cloned()
+                        .collect(),
+                    None => Vec::new(),
+                },
+                Audience::User(user) => match idx.by_user.get(user) {
                     Some(set) => set
                         .iter()
                         .filter_map(|id| idx.sinks.get(id))
@@ -284,6 +307,14 @@ impl WsHub {
         self.read().by_conversation.len()
     }
 
+    /// 投递索引里的用户数(诊断用, C-13/C-14 Audience::User)
+    ///
+    /// 仅测试断言使用(桶回收/多端同步), 非测试构建不编译, 避免 dead_code。
+    #[cfg(test)]
+    pub fn indexed_user_count(&self) -> usize {
+        self.read().by_user.len()
+    }
+
     /// 因慢客户端通道写满而丢弃的帧数累计
     ///
     /// **这个计数不能省**: 上一版靠 `RecvError::Lagged` 暴露慢客户端,
@@ -319,6 +350,13 @@ impl Default for WsHub {
 pub enum Audience {
     /// 属于某个会话: **只有该会话的已鉴权成员**应收到
     Conversation(ConversationId),
+
+    /// 属于某个用户: **只有该用户本人的已鉴权连接**应收到(多设备同步)
+    ///
+    /// C-13/C-14: 星标是每用户私有状态(`conversation_stars` 主键含 user_id),
+    /// 不是会话级共享事实 —— 按会话广播会把「谁星标了」泄露给其他成员,
+    /// 还会让其他成员的客户端误标星标。故星标帧走本范围而非 `Conversation`。
+    User(UserId),
 
     /// 与会话无关: 所有**已鉴权**连接都应收到
     ///
@@ -376,6 +414,8 @@ impl Audience {
                 conversation_id, ..
             } => Audience::Conversation(ConversationId(*conversation_id)),
 
+            ServerFrame::ConversationStarred { user_id, .. } => Audience::User(UserId(*user_id)),
+
             ServerFrame::Ack { .. } => Audience::Undeliverable("ack 是单连接响应, 不得广播"),
             ServerFrame::AuthOk { .. } => Audience::Undeliverable("auth_ok 是单连接响应, 不得广播"),
             ServerFrame::Connected { .. } => Audience::Undeliverable("connected 是单连接响应"),
@@ -404,6 +444,11 @@ pub fn should_deliver(audience: &Audience, state: &WsSession) -> bool {
     match audience {
         Audience::All => state.state() == SessionState::Authenticated,
         Audience::Conversation(conv) => state.is_member_of(*conv),
+        // 用户私有帧: 必须已鉴权且 user_id 与帧主一致。未鉴权连接 user_id
+        // 为 None, 第一个条件就拦住 —— 与 `All` 分支同理, 不能只比 user_id。
+        Audience::User(user) => {
+            state.state() == SessionState::Authenticated && state.user_id() == Some(*user)
+        }
         Audience::Undeliverable(_) => false,
     }
 }
@@ -477,8 +522,13 @@ mod tests {
 
     /// 构造一个已鉴权、属于 `convs` 的连接
     fn authed_session(convs: &[ConversationId]) -> WsSession {
+        authed_session_as(UserId::new(), convs)
+    }
+
+    /// 同 `authed_session`, 但指定鉴权用户(Audience::User 用例需要)
+    fn authed_session_as(user: UserId, convs: &[ConversationId]) -> WsSession {
         let mut s = WsSession::new(uuid::Uuid::new_v4(), super::super::session::new_heartbeat());
-        s.mark_authenticated(UserId::new(), EnvironmentId::new(), DeviceSessionId::new());
+        s.mark_authenticated(user, EnvironmentId::new(), DeviceSessionId::new());
         s.set_conversation_ids(membership_set(convs.iter()));
         s
     }
@@ -671,10 +721,21 @@ mod tests {
     // ========================================================================
 
     /// 建一条「已鉴权、属于 `convs`」的 hub 连接, 返回它的收件通道
+    ///
+    /// 用户随机(既有用例不关心用户身份); 需要指定用户时用 `join_as`。
     fn join(hub: &WsHub, convs: &[ConversationId]) -> (ConnId, mpsc::Receiver<Outbound>) {
+        join_as(hub, UserId::new(), convs)
+    }
+
+    /// 同 `join`, 但指定鉴权用户(Audience::User 用例需要)
+    fn join_as(
+        hub: &WsHub,
+        user: UserId,
+        convs: &[ConversationId],
+    ) -> (ConnId, mpsc::Receiver<Outbound>) {
         let conn = uuid::Uuid::new_v4();
         let rx = hub.attach(conn);
-        hub.mark_authenticated(conn, convs.iter().copied());
+        hub.mark_authenticated(conn, user, convs.iter().copied());
         (conn, rx)
     }
 
@@ -857,5 +918,80 @@ mod tests {
                 "只有前 {PER_CONV} 个是该会话成员, 第 {i} 个的有无应为 {got}"
             );
         }
+    }
+
+    // ========================================================================
+    // C-13/C-14: Audience::User —— 星标帧只投操作者本人的连接
+    // ========================================================================
+
+    #[test]
+    fn starred_frame_audience_is_the_actors_user_not_the_conversation() {
+        let conv = ConversationId(uuid::Uuid::new_v4());
+        let actor = UserId::new();
+        let frame = ServerFrame::ConversationStarred {
+            conversation_id: conv.0,
+            user_id: actor.0,
+            starred: true,
+        };
+        assert_eq!(
+            Audience::of(&frame),
+            Audience::User(actor),
+            "星标是用户私有状态, 按会话广播会泄露给其他成员"
+        );
+
+        // 操作者本人: 即使成员快照里没有这个会话也应收(投递按用户过滤,
+        // 成员资格由服务层在写星标时已校验)。
+        assert!(should_deliver(
+            &Audience::of(&frame),
+            &authed_session_as(actor, &[])
+        ));
+        // 同会话的**其他成员**: 不得收到 —— 这是隐私门禁的核心断言。
+        assert!(!should_deliver(
+            &Audience::of(&frame),
+            &authed_session(&[conv])
+        ));
+        // 未鉴权连接: 不得收到。
+        let unauthed = WsSession::new(uuid::Uuid::new_v4(), super::super::session::new_heartbeat());
+        assert!(!should_deliver(&Audience::of(&frame), &unauthed));
+    }
+
+    #[tokio::test]
+    async fn star_publish_reaches_all_of_actors_devices_and_no_one_else() {
+        let hub = WsHub::new();
+        let conv = ConversationId(uuid::Uuid::new_v4());
+        let actor = UserId::new();
+        let other = UserId::new();
+
+        // 操作者两条连接(多设备), 另一成员一条连接, 同会话。
+        let (_d1, mut r1) = join_as(&hub, actor, &[conv]);
+        let (_d2, mut r2) = join_as(&hub, actor, &[conv]);
+        let (_o, mut ro) = join_as(&hub, other, &[conv]);
+
+        let frame = ServerFrame::ConversationStarred {
+            conversation_id: conv.0,
+            user_id: actor.0,
+            starred: true,
+        };
+        assert_eq!(hub.publish(frame), 2, "只投操作者的两条连接");
+        assert!(r1.try_recv().is_ok());
+        assert!(r2.try_recv().is_ok());
+        assert!(ro.try_recv().is_err(), "其他成员不得收到他人的星标帧");
+    }
+
+    #[tokio::test]
+    async fn detach_removes_user_index_and_reclaims_empty_bucket() {
+        let hub = WsHub::new();
+        let actor = UserId::new();
+        let (conn, _rx) = join_as(&hub, actor, &[]);
+        assert_eq!(hub.indexed_user_count(), 1);
+
+        hub.detach(conn);
+        assert_eq!(hub.indexed_user_count(), 0, "空用户桶必须回收");
+        let frame = ServerFrame::ConversationStarred {
+            conversation_id: uuid::Uuid::new_v4(),
+            user_id: actor.0,
+            starred: false,
+        };
+        assert_eq!(hub.publish(frame), 0);
     }
 }

@@ -78,6 +78,7 @@ Tech Lead(定义 + 编码) + SRE(监控 + 告警 + 弃用)。新增错误码须 
 | `ACCOUNT_BANNED` | 403 | `PERMISSION_DENIED` | 账号被封禁 | `users.state='banned'` | 展示封禁信息,跳登出 | 否 |
 | `ACCOUNT_SUSPENDED` | 403 | `PERMISSION_DENIED` | 账号被暂停 | `users.state='suspended'` | 展示暂停信息 | 否(等风控复核) |
 | `ACCOUNT_MERGE_CONFLICT` | 409 | `FAILED_PRECONDITION` | Guest Upgrade 目标身份已存在 | Link 时目标 external_identity 已绑定其他 user | 提示用户选择处理方式(MVP 不自动合并) | 否 |
+| `ACCOUNT_ALREADY_EXISTS` | 409 | `ALREADY_EXISTS` | 用户名已被注册(C-3 register) | 同 environment 内 username 唯一约束冲突(PG 23505) | 提示换用户名或直接登录 | 否 |
 | `FRIEND_REQUEST_EXISTS` | 409 | `FAILED_PRECONDITION` | 已存在待处理的好友申请 | `(env, sender, recipient)` uniq 命中且 state='pending' | 提示已发送申请,UI 标"等待中" | 否 |
 | `USER_BLOCKED` | 403 | `PERMISSION_DENIED` | 目标用户在黑名单或被对方屏蔽 | `friendships.state='blocked'` | 提示无法发起操作 | 否 |
 | `FRIEND_REQUEST_NOT_FOUND` | 404 | `NOT_FOUND` | 好友申请 ID 不存在或已被处理 | `friend_requests.id` 不存在 / 已被接受/拒绝/过期 | 提示申请不存在,刷新本地 | 否 |
@@ -120,7 +121,7 @@ Tech Lead(定义 + 编码) + SRE(监控 + 告警 + 弃用)。新增错误码须 
 
 ## D. 已注册错误码(MVP 入口)
 
-详见 §B 表格,共 **21 项** 错误码(2026-08-23 自审新增 `FRIEND_REQUEST_NOT_FOUND`)。所有 PR 引用本节错误码时必须以 `ErrorCode::Xxx` 枚举形式,**禁止**裸字符串。
+详见 §B 表格,共 **22 项** 错误码(2026-08-23 自审新增 `FRIEND_REQUEST_NOT_FOUND`;2026-12-26 ULYS-365 接线批新增 `ACCOUNT_ALREADY_EXISTS`,C-3 dup username 由 500 修正为 409)。所有 PR 引用本节错误码时必须以 `ErrorCode::Xxx` 枚举形式,**禁止**裸字符串。
 
 ## E. 申请中 / 已弃用
 
@@ -186,7 +187,7 @@ async function handleResponse<T>(resp: Response): Promise<T> {
 
 ## 6. 验收标准 (Acceptance Criteria)
 
-- [ ] 所有错误码在本表登记(§B 已收 21 项 MVP 错误码,与 `crates/im-common/src/error.rs` `ErrorCode` 枚举严格对齐)
+- [ ] 所有错误码在本表登记(§B 已收 22 项 MVP 错误码,与 `crates/im-common/src/error.rs` `ErrorCode` 枚举严格对齐)
 - [ ] CI 中 `scripts/check_error_codes.sh` 100% 通过
 - [ ] 弃用 6 个月后未清零 → 自动告警(SRE 看板)
 - [ ] 任何 `match err.code { ... }` 必有 `default` 分支(`@typescript-eslint/switch-exhaustiveness-check`)

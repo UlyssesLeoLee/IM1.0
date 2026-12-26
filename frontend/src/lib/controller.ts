@@ -11,8 +11,10 @@ export class ImController {
   readonly store: ConversationStore;
   ws: ImWsClient | null = null;
   onWsStatus: ((status: WsStatus) => void) | null = null;
+  private readonly wsBase?: string;
 
-  constructor(apiBase: string) {
+  constructor(apiBase: string, wsBase?: string) {
+    this.wsBase = wsBase;
     this.api = new ImApiClient(apiBase);
     this.store = new ConversationStore(this.api);
     this.api.onSessionChange = (session) => {
@@ -44,7 +46,7 @@ export class ImController {
     if (!session) return;
     this.ws?.close();
     this.ws = new ImWsClient({
-      url: wsUrlFromBase(this.api.baseUrl),
+      url: wsUrlFromBase(this.wsBase ?? this.api.baseUrl),
       accessToken: session.accessToken,
       onFrame: (frame) => this.handleFrame(frame),
       onAuthed: (isReconnect) => {
@@ -58,8 +60,8 @@ export class ImController {
 
   /** WS 帧路由 — 星标变更直接驱动存储，无需刷新页面（验收 #4） */
   handleFrame(frame: ImServerFrame): void {
-    if (frame.type === "conversation_star_changed") {
-      const f = frame as Extract<ImServerFrame, { type: "conversation_star_changed" }>;
+    if (frame.type === "conversation_starred") {
+      const f = frame as Extract<ImServerFrame, { type: "conversation_starred" }>;
       // 星标是 per-user 状态：只应用自己账号的变更
       if (this.api.session && f.user_id === this.api.session.userId) {
         this.store.applyStarChange(f.conversation_id, f.starred);

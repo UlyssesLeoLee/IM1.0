@@ -422,6 +422,26 @@ Tech Lead。任何协议变更必须同时更新本表与 `DetailedDesign.md` �
 
 > `reason` ∈ {`token_revoked`, `account_banned`, `account_deleted`, `admin_kick`}。客户端收到后应停止重连并跳登录。
 
+#### 1.2.13 `conversation_starred`(会话星标状态变更,实现扩展)
+
+```json
+{
+  "type": "conversation_starred",
+  "conversation_id": "9b2f1c3e-6d4a-4f8e-9c1b-2a7d5e8f0c3b",
+  "user_id": "11111111-1111-4111-8111-111111111111",
+  "starred": true
+}
+```
+
+> **实现扩展帧**(C-13/C-14, 2026-12-26):冻结 spec 未声明,沿用 `auth_ok` 先例
+> (asyncapi 标 `x-im-spec-status: "undeclared"` + `x-im-implementation-status: "emitted"`)。
+> 三字段全部必填单态:投递过滤依赖 `user_id`,不允许缺失。
+> **定向投递**:星标是用户私域(`conversation_stars` PK = user_id + conversation_id),
+> 服务端按 `Audience::User(user_id)` 只投递给该用户**已鉴权**的连接(同一用户多连接
+> 全部收到 → 多端同步);不做会话级广播,避免泄漏"谁星标了"。
+> 触发点:`POST/DELETE /v1/conversations/{id}/star` DB 写入成功后 best-effort 发布
+> (0 订阅者不影响 REST 结果)。`starred=false` 表示取消星标。
+
 ### 1.3 WebSocket 协议规则总结
 
 | 规则 | 描述 |

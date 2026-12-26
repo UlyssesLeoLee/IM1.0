@@ -287,6 +287,20 @@ impl ConversationRepository for PgConversationRepository {
         Ok(())
     }
 
+    async fn delete(&self, conv: ConversationId) -> Result<(), AppError> {
+        sqlx::query(
+            r#"
+            DELETE FROM conversations
+            WHERE id = $1
+            "#,
+        )
+        .bind(conv.0)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| AppError::Internal(anyhow::anyhow!("sqlx: {}", e)))?;
+        Ok(())
+    }
+
     async fn is_member(&self, conv: ConversationId, user: UserId) -> Result<bool, AppError> {
         let n: (i64,) = sqlx::query_as(
             r#"

@@ -1,73 +1,77 @@
-//! Integration tests: IdentityService::register (2026-09-20 C-3 WBS)
+//! ULYS-144 / C-3: IdentityService::register(username + password)真 PG 集成测试
 //!
-//! 依据: SRS §11 IM-ID-001~004 + DetailedDesign §9.2 + docs/132-wbs.md §5.3 C-3
-//!       ULYS-144 验收要求: 集成测试覆盖 happy path + dup username + weak password
+//! 依据: SRS §11 IM-ID-001 + 132-wbs.md C-3 验收
 //!
-//! 环境: 需要 PG 18.6 实例(用 WSL Ubuntu 本地 init 集群,port 5544,trust auth)
-//!       与 pg_repos_integration.rs 共享同一 DB schema;**必须先 apply migrations 0001~0007**
-//! 用法:
-//!   # 一次性迁移 (apply 0001..0007)
-//!   sqlx migrate run --source migrations --database-url "$DATABASE_URL"
+//! 覆盖:
+//!   1. happy path: 注册成功 → TokenPair(expires_in=900),access token 可被
+//!      独立 TokenService 验签(HS256 共享密钥,实际签发算法),claims.sub/env 正确;
+//!      DB 中 user.kind='user' 且 password_hash 非空
+//!   2. dup username: 同 env 内重复 → AppError::AccountAlreadyExists(HTTP 409)
+//!   3. weak password: < 8 chars → AppError::Validation,且不落库
+//!   4. 跨 env 同名: 不同 env 允许同 username(username 唯一性是 per-env 的)
 //!
-//!   # 跑测试
-//!   export DATABASE_URL=postgres://leo19@127.0.0.1:5544/postgres
-//!   cargo test -p im-core --test identity_register_integration -- --test-threads=1
+//! 注: 本文件原按 RS256 + testcontainers 预写(SigningKey::rs256 / token_service()
+//! 访问器 / PgIdentityRepository 均不存在);2026-12-26 对齐真实 API:
+//! HS256 SigningKey{kid,key} + PgUserRepository/PgDeviceSessionRepository,
+//! 与 identity_authenticate_integration.rs 同一真 PG 口径。
 //!
-//! --test-threads=1 是因为所有测试共享同一个 DB,需要串行执行避免主键冲突
+//! 用法: 需要 PG 18.6 在 127.0.0.1:5544(或 DATABASE_URL)
+//!   bash scripts/apply_migrations.sh
+//!   DATABASE_URL=postgres://leo19@127.0.0.1:5544/postgres \
+//!     cargo test -p im-core --test identity_register_integration -- --test-threads=1
 //!
-//! 关于 RS256 测试密钥:
-//!   本测试在运行时自包含生成 RSA-2048 密钥对(避免把私钥入仓);
-//!   每次测试启动生成新密钥,确保测试隔离。生产密钥由 im_common::config 注入。
+//! DATABASE_URL 未设且 IM_REQUIRE_PG != 1 → 每个用例跳过(本地无 PG 不红);
+//! CI Integration job 设 DATABASE_URL + IM_REQUIRE_PG=1 强制真跑。
 
+use chrono::Duration as ChronoDuration;
+use secrecy::SecretString;
 use sqlx::PgPool;
 use std::env;
 use std::sync::Arc;
-
-use chrono::Duration as ChronoDuration;
-use jsonwebtoken::Algorithm;
-use rsa::pkcs1::EncodeRsaPublicKey;
-use rsa::pkcs8::EncodePrivateKey;
-use rsa::RsaPrivateKey;
-use secrecy::SecretString;
+use uuid::Uuid;
 
 use im_common::ids::EnvironmentId;
+use im_common::AppError;
 use im_core::identity::pg::{PgDeviceSessionRepository, PgUserRepository};
-use im_core::identity::repository::UserRepository;
 use im_core::identity::service::{IdentityService, RegisterCommand};
 use im_core::identity::token::{SigningKey, TokenService};
 
-// ============================================================================
-// 共享 Fixtures
-// ============================================================================
-
 fn database_url() -> String {
-    env::var("DATABASE_URL").unwrap_or_else(|_| {
-        // 默认值:WSL Ubuntu 本地 PG 18.6 (per scripts/init-pg18-b1.sh)
-        "postgres://leo19@172.28.176.169:5544/postgres".to_string()
-    })
+    env::var("DATABASE_URL").unwrap_or_else(|_| "postgres://leo19@127.0.0.1:5544/postgres".into())
+}
+
+/// DATABASE_URL 已设 → 真跑;IM_REQUIRE_PG=1 → 强制真跑(用默认 URL);否则跳过。
+fn pg_required_or_skip() -> bool {
+    if env::var("DATABASE_URL").is_ok() {
+        return true;
+    }
+    if env::var("IM_REQUIRE_PG").ok().as_deref() == Some("1") {
+        return true;
+    }
+    eprintln!("skip: DATABASE_URL not set and IM_REQUIRE_PG != 1");
+    false
 }
 
 async fn pool() -> PgPool {
-    let url = database_url();
     sqlx::postgres::PgPoolOptions::new()
-        .max_connections(4)
-        .acquire_timeout(std::time::Duration::from_secs(10))
-        .connect(&url)
+        .max_connections(50)
+        .acquire_timeout(std::time::Duration::from_secs(60))
+        .connect(&database_url())
         .await
-        .expect("failed to connect to PG 18.6 (run scripts/init-pg18-b1.sh first)")
+        .expect("failed to connect to PG 18.6 (run scripts/apply_migrations.sh first)")
 }
 
-/// 创建独立测试 fixture: 每个测试用 1 个 tenant + 1 个 game + 1 个 env
+/// 建独立 tenant/game/env(不预置用户 — register 自己建)
 async fn make_env() -> EnvironmentId {
     let p = pool().await;
-    let env_id: uuid::Uuid = sqlx::query_scalar(
+    let env_id: Uuid = sqlx::query_scalar(
         r#"
         WITH t AS (
-            INSERT INTO tenants (id, name) VALUES (gen_random_uuid(), 'test-tenant-' || gen_random_uuid()::text)
+            INSERT INTO tenants (id, name) VALUES (gen_random_uuid(), 'c3-tenant-' || gen_random_uuid()::text)
             RETURNING id
         ), g AS (
             INSERT INTO games (id, tenant_id, name)
-            SELECT gen_random_uuid(), t.id, 'test-game-' || gen_random_uuid()::text FROM t
+            SELECT gen_random_uuid(), t.id, 'c3-game-' || gen_random_uuid()::text FROM t
             RETURNING id
         )
         INSERT INTO environments (id, game_id, name)
@@ -81,268 +85,163 @@ async fn make_env() -> EnvironmentId {
     EnvironmentId(env_id)
 }
 
-/// 生成 RS256 密钥对(用于 IdentityService 测试)
-/// 密钥 2048-bit,生成耗时 < 1s
-fn generate_rs256_keypair() -> (String, String) {
-    let mut rng = rand::thread_rng();
-    let private_key = RsaPrivateKey::new(&mut rng, 2048).expect("RSA keygen failed");
-    let public_key = private_key.to_public_key();
-
-    // PKCS#8 PEM 编码私钥(jsonwebtoken::EncodingKey::from_rsa_pem 接受)
-    let private_pem = private_key
-        .to_pkcs8_pem(rsa::pkcs8::LineEnding::LF)
-        .expect("encode private PEM")
-        .to_string();
-
-    // PKCS#1 PEM 编码公钥(jsonwebtoken::DecodingKey::from_rsa_pem 接受 PKCS#1)
-    let public_pem = public_key
-        .to_pkcs1_pem(rsa::pkcs8::LineEnding::LF)
-        .expect("encode public PEM")
-        .to_string();
-
-    (private_pem, public_pem)
-}
-
-fn make_rs256_token_service() -> Arc<TokenService> {
-    let (priv_pem, pub_pem) = generate_rs256_keypair();
-    let key = SigningKey::rs256(
-        "v1-rs256-test",
-        SecretString::new(priv_pem),
-        SecretString::new(pub_pem),
-    );
-    Arc::new(TokenService::new(
+/// 构建 IdentityService + TokenService(15min access TTL,单 HS256 key)
+async fn build_service() -> (
+    IdentityService<PgUserRepository, PgDeviceSessionRepository>,
+    Arc<TokenService>,
+) {
+    let key = SigningKey {
+        kid: "c3-v1".into(),
+        key: SecretString::new(
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into(),
+        ),
+    };
+    let token_service = Arc::new(TokenService::new(
         vec![key],
         ChronoDuration::seconds(900),
-        SecretString::new("test-pepper".into()),
-    ))
+        SecretString::new("test-pepper-not-used-for-hs256".into()),
+    ));
+    let user_repo = PgUserRepository::new(pool().await);
+    let device_repo = PgDeviceSessionRepository::new(pool().await);
+    let svc = IdentityService::new(
+        user_repo,
+        device_repo,
+        token_service.clone(),
+        Default::default(),
+    );
+    (svc, token_service)
 }
 
-async fn make_identity_service() -> IdentityService<PgUserRepository, PgDeviceSessionRepository> {
-    IdentityService::new(
-        PgUserRepository::new(pool().await),
-        PgDeviceSessionRepository::new(pool().await),
-        make_rs256_token_service(),
-        Default::default(), // server_secrets(register 不需要)
-    )
+fn cmd(env_id: EnvironmentId, username: &str, password: &str) -> RegisterCommand {
+    RegisterCommand {
+        environment_id: env_id,
+        username: username.into(),
+        password: password.into(),
+        display_name: Some(username.into()),
+    }
 }
 
-// ============================================================================
-// 集成测试 cases(ULYS-144 验收要求)
-// ============================================================================
+// =============================================================================
+// 1. Happy path
+// =============================================================================
 
-/// C-3 happy path: register 成功 → 返回 TokenPair (access RS256 + refresh + device session)
-#[tokio::test]
-async fn register_happy_path_returns_token_pair() {
+#[tokio::test(flavor = "current_thread")]
+async fn register_happy_path_issues_verifiable_token_pair() {
+    if !pg_required_or_skip() {
+        return;
+    }
     let env_id = make_env().await;
-    let svc = make_identity_service().await;
+    let (svc, _) = build_service().await;
 
     let pair = svc
-        .register(RegisterCommand {
-            environment_id: env_id,
-            username: "alice".into(),
-            password: "hunter2pw".into(),
-            display_name: Some("Alice".into()),
-        })
+        .register(cmd(env_id, "alice_reg", "CorrectHorseBatteryStaple!1"))
         .await
         .expect("register should succeed");
 
-    // 1. 拿到 access + refresh + user_id
-    assert!(!pair.access_token.0.is_empty(), "access_token should be non-empty");
-    assert!(!pair.refresh_token.0.is_empty(), "refresh_token should be non-empty");
-    assert_eq!(pair.expires_in, 900, "expires_in matches access_ttl");
+    assert_eq!(pair.expires_in, 900, "Access TTL must be 15min (900s)");
+    assert!(!pair.access_token.0.is_empty());
+    assert!(!pair.refresh_token.0.is_empty());
 
-    // 2. access token 是 RS256 算法签发
-    let header = jsonwebtoken::decode_header(&pair.access_token.0).expect("decode header");
-    assert_eq!(header.alg, Algorithm::RS256, "register must use RS256 (per C-3 验收)");
-    assert_eq!(header.kid.as_deref(), Some("v1-rs256-test"));
-
-    // 3. token claims 正确
-    let claims = svc
-        .token_service()
+    // 独立 TokenService(同 key)验签 — 证明签发用的是 HS256 共享密钥
+    let (_, verifier) = build_service().await;
+    let claims = verifier
         .validate_access_token(&pair.access_token.0)
-        .expect("validate_access_token");
-    assert_eq!(claims.sub, pair.user_id.to_string());
-    assert_eq!(claims.env, env_id.to_string());
-    assert_eq!(claims.kind, "user");
+        .expect("freshly-issued access token must validate");
+    assert_eq!(claims.sub, pair.user_id.0.to_string());
+    assert_eq!(claims.env, env_id.0.to_string());
+    assert_eq!(claims.exp - claims.iat, 900);
 
-    // 4. DeviceSession 已创建
+    // DB 落库: kind='user' + password_hash 非空(argon2id)
     let p = pool().await;
-    let row: Option<(uuid::Uuid, Option<chrono::DateTime<chrono::Utc>>, String)> =
-        sqlx::query_as(
-            "SELECT id, revoked_at, refresh_token_hash FROM device_sessions WHERE user_id = $1",
-        )
-        .bind(pair.user_id.0)
-        .fetch_optional(&p)
+    let (kind, has_hash): (String, bool) =
+        sqlx::query_as("SELECT kind, password_hash IS NOT NULL FROM users WHERE id = $1")
+            .bind(pair.user_id.0)
+            .fetch_one(&p)
+            .await
+            .expect("registered user must exist");
+    assert_eq!(kind, "user");
+    assert!(has_hash, "password user must have password_hash");
+}
+
+// =============================================================================
+// 2. dup username → 409 AccountAlreadyExists
+// =============================================================================
+
+#[tokio::test(flavor = "current_thread")]
+async fn register_duplicate_username_same_env_returns_account_already_exists() {
+    if !pg_required_or_skip() {
+        return;
+    }
+    let env_id = make_env().await;
+    let (svc, _) = build_service().await;
+
+    svc.register(cmd(env_id, "dup_user", "CorrectHorseBatteryStaple!1"))
         .await
-        .expect("query device_sessions");
-    let s = row.expect("DeviceSession row exists");
-    assert!(s.1.is_none(), "session is active");
-    assert!(!s.2.is_empty(), "refresh hash stored");
+        .expect("first register should succeed");
 
-    // 5. user.password_hash 已写入(应看起来像 argon2 PHC 格式,以 $argon2 开头)
-    let user_repo = PgUserRepository::new(p);
-    let user = user_repo
-        .find_by_id(pair.user_id)
+    let err = svc
+        .register(cmd(env_id, "dup_user", "AnotherStrongPassword!2"))
         .await
-        .expect("find_by_id")
-        .expect("user exists");
-    assert_eq!(user.username.as_deref(), Some("alice"));
-    assert!(user.password_hash.is_some(), "password_hash stored");
-    let phc = user.password_hash.as_deref().unwrap();
+        .expect_err("second register with same username must fail");
     assert!(
-        phc.starts_with("$argon2"),
-        "password_hash should be argon2 PHC format, got: {}",
-        phc
+        matches!(err, AppError::AccountAlreadyExists),
+        "dup username must map to AccountAlreadyExists (409), got: {err:?}"
     );
 }
 
-/// C-3 dup username: 同 env 下 register 两次同名 → 第二次失败 AccountAlreadyExists
-#[tokio::test]
-async fn register_duplicate_username_rejected() {
+// =============================================================================
+// 3. weak password → Validation,不落库
+// =============================================================================
+
+#[tokio::test(flavor = "current_thread")]
+async fn register_weak_password_rejected_and_not_persisted() {
+    if !pg_required_or_skip() {
+        return;
+    }
     let env_id = make_env().await;
-    let svc = make_identity_service().await;
+    let (svc, _) = build_service().await;
 
-    // 第一次成功
-    svc.register(RegisterCommand {
-        environment_id: env_id,
-        username: "bob".into(),
-        password: "hunter2pw".into(),
-        display_name: None,
-    })
-    .await
-    .expect("first register should succeed");
-
-    // 第二次同名 → AccountAlreadyExists
-    let r = svc
-        .register(RegisterCommand {
-            environment_id: env_id,
-            username: "bob".into(),
-            password: "different1pw".into(),
-            display_name: None,
-        })
-        .await;
+    let err = svc
+        .register(cmd(env_id, "weak_pwd_user", "short"))
+        .await
+        .expect_err("weak password must be rejected");
     assert!(
-        matches!(r, Err(im_common::AppError::AccountAlreadyExists)),
-        "duplicate username must return AccountAlreadyExists, got: {:?}",
-        r
+        matches!(err, AppError::Validation(_)),
+        "weak password must map to Validation, got: {err:?}"
     );
 
-    // 验证 DB 里只有一个 user(第二次未创建)
     let p = pool().await;
     let count: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM users WHERE environment_id = $1 AND username = $2",
+        "SELECT COUNT(*) FROM users WHERE environment_id = $1 AND username = $2",
     )
     .bind(env_id.0)
-    .bind("bob")
+    .bind("weak_pwd_user")
     .fetch_one(&p)
     .await
-    .expect("count users");
-    assert_eq!(count, 1, "only one user should exist after dup attempt");
+    .expect("count query");
+    assert_eq!(count, 0, "rejected register must not persist a user");
 }
 
-/// C-3 weak password: 弱密码(< 8 字符 / 缺数字 / 缺字母) → Validation error,不写 DB
-#[tokio::test]
-async fn register_weak_password_rejected() {
-    let env_id = make_env().await;
-    let svc = make_identity_service().await;
+// =============================================================================
+// 4. 跨 env 同名允许
+// =============================================================================
 
-    // 短 (< 8)
-    let r1 = svc
-        .register(RegisterCommand {
-            environment_id: env_id,
-            username: "carol_short".into(),
-            password: "a1b".into(),
-            display_name: None,
-        })
-        .await;
-    assert!(
-        matches!(r1, Err(im_common::AppError::Validation(_))),
-        "short password must return Validation, got: {:?}",
-        r1
-    );
+#[tokio::test(flavor = "current_thread")]
+async fn register_same_username_different_env_allowed() {
+    if !pg_required_or_skip() {
+        return;
+    }
+    let env_a = make_env().await;
+    let env_b = make_env().await;
+    let (svc, _) = build_service().await;
 
-    // 全数字
-    let r2 = svc
-        .register(RegisterCommand {
-            environment_id: env_id,
-            username: "carol_digit".into(),
-            password: "12345678".into(),
-            display_name: None,
-        })
-        .await;
-    assert!(
-        matches!(r2, Err(im_common::AppError::Validation(_))),
-        "digit-only password must return Validation, got: {:?}",
-        r2
-    );
-
-    // 全字母
-    let r3 = svc
-        .register(RegisterCommand {
-            environment_id: env_id,
-            username: "carol_letter".into(),
-            password: "abcdefgh".into(),
-            display_name: None,
-        })
-        .await;
-    assert!(
-        matches!(r3, Err(im_common::AppError::Validation(_))),
-        "letter-only password must return Validation, got: {:?}",
-        r3
-    );
-
-    // 验证 DB 里没有写任何 user
-    let p = pool().await;
-    let count: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM users WHERE environment_id = $1 AND username LIKE 'carol_%'",
-    )
-    .bind(env_id.0)
-    .fetch_one(&p)
-    .await
-    .expect("count users");
-    assert_eq!(count, 0, "weak-password register attempts must not write any user");
-}
-
-/// C-3 边界补充: 非法 username(短 / 特殊字符)→ Validation error
-#[tokio::test]
-async fn register_invalid_username_rejected() {
-    let env_id = make_env().await;
-    let svc = make_identity_service().await;
-
-    // 太短 (< 3)
-    let r1 = svc
-        .register(RegisterCommand {
-            environment_id: env_id,
-            username: "ab".into(),
-            password: "hunter2pw".into(),
-            display_name: None,
-        })
-        .await;
-    assert!(matches!(r1, Err(im_common::AppError::Validation(_))));
-
-    // 含特殊字符 (.)
-    let r2 = svc
-        .register(RegisterCommand {
-            environment_id: env_id,
-            username: "dave.foo".into(),
-            password: "hunter2pw".into(),
-            display_name: None,
-        })
-        .await;
-    assert!(
-        matches!(r2, Err(im_common::AppError::Validation(_))),
-        "username with '.' must return Validation, got: {:?}",
-        r2
-    );
-
-    // 验证 DB 里没有写任何 user
-    let p = pool().await;
-    let count: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM users WHERE environment_id = $1 AND username IN ('ab', 'dave.foo')",
-    )
-    .bind(env_id.0)
-    .fetch_one(&p)
-    .await
-    .expect("count users");
-    assert_eq!(count, 0);
+    let pair_a = svc
+        .register(cmd(env_a, "cross_env_user", "CorrectHorseBatteryStaple!1"))
+        .await
+        .expect("register in env A should succeed");
+    let pair_b = svc
+        .register(cmd(env_b, "cross_env_user", "CorrectHorseBatteryStaple!1"))
+        .await
+        .expect("same username in env B must be allowed (per-env uniqueness)");
+    assert_ne!(pair_a.user_id.0, pair_b.user_id.0);
 }

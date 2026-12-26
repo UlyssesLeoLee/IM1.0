@@ -1,5 +1,5 @@
 //! 端到端（客户端侧）实时性测试 — C-14 验收 #4 的直接证明：
-//! 真实 WebSocket 服务端推送 conversation_star_changed 帧后，
+//! 真实 WebSocket 服务端推送 conversation_starred 帧后，
 //! 星标专栏/星标标识**无需刷新页面、无需 REST 重拉**即生效。
 //!
 //! REST 用 mock fetch（返回后端真实 JSON 形状），WS 用真实 socket。
@@ -110,7 +110,7 @@ describe("C-14 实时星标（客户端侧端到端）", () => {
     // 服务端（另一设备/桩）推送 A 被星标
     serverSockets[0].send(
       JSON.stringify({
-        type: "conversation_star_changed",
+        type: "conversation_starred",
         conversation_id: A.id,
         user_id: USER,
         starred: true,
@@ -130,7 +130,7 @@ describe("C-14 实时星标（客户端侧端到端）", () => {
 
     serverSockets[0].send(
       JSON.stringify({
-        type: "conversation_star_changed",
+        type: "conversation_starred",
         conversation_id: B.id,
         user_id: USER,
         starred: false,
@@ -148,7 +148,7 @@ describe("C-14 实时星标（客户端侧端到端）", () => {
 
     serverSockets[0].send(
       JSON.stringify({
-        type: "conversation_star_changed",
+        type: "conversation_starred",
         conversation_id: A.id,
         user_id: "someone-else",
         starred: true,

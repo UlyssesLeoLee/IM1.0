@@ -42,7 +42,8 @@
         "serverReactionAdded": { "$ref": "#/components/messages/serverReactionAdded" },
         "serverPresenceUpdate": { "$ref": "#/components/messages/serverPresenceUpdate" },
         "serverForceDisconnect": { "$ref": "#/components/messages/serverForceDisconnect" },
-        "serverConnected": { "$ref": "#/components/messages/serverConnected" }
+        "serverConnected": { "$ref": "#/components/messages/serverConnected" },
+        "serverConversationStarred": { "$ref": "#/components/messages/serverConversationStarred" }
       }
     }
   },
@@ -79,7 +80,8 @@
         { "$ref": "#/channels/ws/messages/serverReactionAdded" },
         { "$ref": "#/channels/ws/messages/serverPresenceUpdate" },
         { "$ref": "#/channels/ws/messages/serverForceDisconnect" },
-        { "$ref": "#/channels/ws/messages/serverConnected" }
+        { "$ref": "#/channels/ws/messages/serverConnected" },
+        { "$ref": "#/channels/ws/messages/serverConversationStarred" }
       ]
     }
   },
@@ -254,6 +256,16 @@
         "payload": { "$ref": "#/components/schemas/ServerTypingFrame" },
         "x-im-spec-status": "declared",
         "x-im-spec-ref": "aux-13 §1.2.10",
+        "x-im-implementation-status": "emitted"
+      },
+      "serverConversationStarred": {
+        "name": "conversation_starred",
+        "title": "ServerFrame::ConversationStarred",
+        "summary": "会话星标状态变更(仅操作者本人的连接)",
+        "contentType": "application/json",
+        "description": "C-13/C-14(2026-12-26)实现扩展帧, aux-13 §1.2 冻结清单未定义, 按 `auth_ok` 先例登记。`POST/DELETE /v1/conversations/{id}/star` 写成功后由 REST handler 经 WsHub 发出。**投递范围是用户而非会话**(Audience::User): 星标是每用户私有状态(conversation_stars 主键 = user_id + conversation_id), 只投给 `user_id` 本人的全部已鉴权连接(多设备实时同步); 同会话的其他成员**不会**收到。客户端收到后应就地更新该会话的星标标记, 无需刷新列表。",
+        "payload": { "$ref": "#/components/schemas/ServerConversationStarredFrame" },
+        "x-im-spec-status": "undeclared",
         "x-im-implementation-status": "emitted"
       },
       "serverPong": {
@@ -772,6 +784,22 @@
           "user_id": { "$ref": "#/components/schemas/Uuid" }
         },
         "required": ["type", "conversation_id", "user_id"],
+        "additionalProperties": true
+      },
+      "ServerConversationStarredFrame": {
+        "title": "ServerFrame::ConversationStarred",
+        "type": "object",
+        "description": "C-13/C-14 实现扩展帧。三字段全部必填单态: 投递过滤依赖 user_id, 不允许缺失。",
+        "properties": {
+          "type": { "const": "conversation_starred" },
+          "conversation_id": { "$ref": "#/components/schemas/Uuid" },
+          "user_id": {
+            "$ref": "#/components/schemas/Uuid",
+            "description": "星标状态发生变更的用户; hub 只投递给该用户已鉴权的连接。"
+          },
+          "starred": { "type": "boolean" }
+        },
+        "required": ["type", "conversation_id", "user_id", "starred"],
         "additionalProperties": true
       },
       "ServerPongFrame": {

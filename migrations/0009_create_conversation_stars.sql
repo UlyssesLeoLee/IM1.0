@@ -30,6 +30,8 @@ CREATE INDEX idx_conversation_stars_conv
 
 -- +migrate Down
 -- ============================================================================
-DROP INDEX IF EXISTS idx_conversation_stars_conv;
-DROP INDEX IF EXISTS idx_conversation_stars_user_desc;
-DROP TABLE IF EXISTS conversation_stars;
+-- 注意:Down 段必须保持**注释态**(与 0007/0008 同约定)——sqlx::migrate! 会把
+-- 整个文件当作 Up 执行,不识别 +migrate 分段;激活的 DROP 会让表刚建就被删。
+-- DROP INDEX IF EXISTS idx_conversation_stars_conv;
+-- DROP INDEX IF EXISTS idx_conversation_stars_user_desc;
+-- DROP TABLE IF EXISTS conversation_stars;
