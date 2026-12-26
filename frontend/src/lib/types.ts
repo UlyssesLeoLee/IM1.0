@@ -1,7 +1,34 @@
-// IM1.0 wire 类型 — 与 crates/im-protocol / im-gateway HTTP DTO 对齐。
-// 只声明演示用得到的字段; 服务端 additionalProperties=true, 多余字段忽略。
+//! IM1.0 Web 客户端 wire 类型 — 与后端契约逐字段对齐。
+//!
+//! 契约来源（不凭空造字段）:
+//! - `crates/im-gateway/src/http/conversations.rs` — ConversationResponse /
+//!   ListConversationsResponse / star/unstar 响应
+//! - `crates/im-gateway/src/http/auth_handlers.rs` — TokenResponse (guest)
+//! - `crates/im-protocol/src/ws_frames.rs` — ClientFrame / ServerFrame
+//!
+//! `conversation_starred` 帧：C-13 WS 推送已落地（ULYS-365，
+//! `ServerFrame::ConversationStarred`，wire tag = snake_case `conversation_starred`）。
+//! 本客户端接收分支与后端契约逐字段对齐（`conversation_id` / `user_id` /
+//! `starred` 三字段必填单态，与 message_edited 等帧同惯例）。
+//! 星标是用户私域：服务端只投递给星标者本人的已鉴权连接（多端同步）。
 
-/** POST /v1/auth/guest 响应 (auth_handlers::TokenResponse) */
+/** 会话 — GET /v1/conversations 的 ConversationResponse */
+export interface Conversation {
+  id: string;
+  environment_id: string;
+  kind: "dm" | "group" | string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+/** GET /v1/conversations 响应 — ListConversationsResponse */
+export interface ListConversationsResponse {
+  conversations: Conversation[];
+  next_cursor?: string;
+  has_more: boolean;
+}
+
+/** POST /v1/auth/guest 响应 — TokenResponse */
 export interface TokenResponse {
   access_token: string;
   refresh_token: string;
@@ -10,62 +37,35 @@ export interface TokenResponse {
   device_session_id: string;
 }
 
-/** GET /v1/conversations 条目 (conversations::ConversationResponse) */
-export interface Conversation {
-  id: string;
-  environment_id: string;
-  kind: "dm" | "group" | "channel" | "broadcast";
-  metadata: Record<string, unknown>;
-  created_at: string;
-}
-
-export interface ListConversationsResponse {
-  conversations: Conversation[];
-  next_cursor?: string;
-  has_more: boolean;
-}
-
 /** POST/DELETE /v1/conversations/{id}/star 响应 */
 export interface StarResponse {
   conversation_id: string;
   starred: boolean;
 }
 
-/** WS message_new 帧携带的 WireMessage(演示只读这些字段) */
-export interface WireMessage {
-  id: string;
-  conversation_id: string;
-  sequence: number;
-  sender_id: string | null;
-  kind: string;
-  content: { text?: string } & Record<string, unknown>;
-  state: string;
-  created_at: string;
+/** 客户端登录会话（存 sessionStorage） */
+export interface ImSession {
+  accessToken: string;
+  refreshToken: string;
+  userId: string;
+  environmentId: string;
 }
 
 /**
- * C-13/C-14 实现扩展帧: 会话星标状态变更。
- * 服务端按 Audience::User 只投递给 user_id 本人的已鉴权连接。
+ * 星标状态变更帧（后端 `ServerFrame::ConversationStarred` 已实装，ULYS-365）。
+ * 星标是 per-user 状态，帧带 user_id 以便多端场景区分是谁的星标。
  */
-export type ConversationStarredFrame = {
+export interface ConversationStarredFrame {
   type: "conversation_starred";
   conversation_id: string;
   user_id: string;
   starred: boolean;
-  // 与 ServerFrame 的索引签名兼容(additionalProperties=true, 未知字段透传)
-  [key: string]: unknown;
-};
-
-/** 通用服务端帧: type 判别 + 任意载荷(未知帧透传给日志, 不崩) */
-export type ServerFrame = { type: string } & Record<string, unknown>;
-
-export function isConversationStarredFrame(
-  frame: ServerFrame,
-): frame is ConversationStarredFrame {
-  return (
-    frame.type === "conversation_starred" &&
-    typeof frame.conversation_id === "string" &&
-    typeof frame.user_id === "string" &&
-    typeof frame.starred === "boolean"
-  );
 }
+
+/** 服务端帧（本客户端关心的子集；未知类型原样透传） */
+export type ImServerFrame =
+  | ConversationStarredFrame
+  | { type: "auth_ok"; req_id?: string | null }
+  | { type: "pong"; ts: number }
+  | { type: "message_new"; message: { conversation_id?: string } & Record<string, unknown> }
+  | { type: string; [key: string]: unknown };

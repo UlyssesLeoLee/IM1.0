@@ -443,10 +443,13 @@ F-1(Docker 死)导致无法完整验证回归。
   (只投给星标者本人的已鉴权连接,多端同步;不泄漏"谁星标了")。star/unstar REST
   成功后 best-effort 发布。契约/testkit/asyncapi 门禁同批更新:server 变体 11→12、
   判别式 25→26、asyncapi messages 19→20。样例见 aux-13 §1.2.13。
-- **C-14 前端演示**(ULYS-367):repo 首个前端 `frontend/`(Next.js 14 App Router +
-  TS + vitest)。游客登录 → DM → ★ 星标/取消(乐观更新 + REST 确认)→ WS 帧实时
-  翻转徽标 → 「第二设备」开关验证多端同步 → 「已星标」tab。REST 走 Next rewrites
-  同源代理(网关无 CORS),WS 直连。`scripts/seed-demo-env.sh` 种演示 environment。
+- **C-14 前端**(ULYS-367):repo 首个前端 `frontend/`(Next.js 15 App Router +
+  TS + vitest 23/23,commit 1a5314c 经 PR #31 合入 dev)。游客登录 → DM → ★ 星标/
+  取消(乐观更新 + REST 确认)→ WS 帧实时翻转徽标 → 「已星标」tab(starred_at DESC)。
+  ULYS-365 接线批:接收分支帧名由预实装的 `conversation_star_changed` 对齐后端
+  真实契约 `conversation_starred`;REST 改走 Next rewrites 同源代理(网关无 CORS),
+  WS 独立基址直连。`scripts/seed-demo-env.sh` 种演示 environment,
+  `scripts/e2e-star-demo.sh` + `frontend/scripts/e2e-star.mjs` 三连接真端到端。
 - **迁移门禁对账**:PR #30 合并带入三份 competing 0007(重复版本号会让
   `Migrator::new` 直接报错)——删两份冗余,只留整合方案 C
   (`0007_add_users_username_password.sql`);0009(conversation_stars)纳入后

@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "IM1.0 演示 — 会话星标",
-  description: "C-14 会话星标入口 + C-13 WS 实时同步 (ULYS-367 / ULYS-365)",
+  title: "IM1.0 — 星标会话",
+  description: "IM1.0 Web 客户端 · WBS C-14 星标项目客户端入口",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
