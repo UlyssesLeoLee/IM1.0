@@ -24,9 +24,8 @@ use im_core::conversation::repository::ConversationKind;
 use im_core::conversation::service::ConversationService;
 
 fn database_url() -> String {
-    env::var("DATABASE_URL").unwrap_or_else(|_| {
-        "postgres://leo19@172.28.176.169:5544/postgres".to_string()
-    })
+    env::var("DATABASE_URL")
+        .unwrap_or_else(|_| "postgres://leo19@172.28.176.169:5544/postgres".to_string())
 }
 
 async fn pool() -> PgPool {
@@ -106,20 +105,27 @@ async fn create_dm_basic() {
     assert!(s.is_member(conv.id, bob).await.unwrap());
 
     // 再次创建应返回同一 conv(幂等)
-    let conv2 = s.create_dm(env_id, alice, bob).await.expect("create_dm idempotent");
+    let conv2 = s
+        .create_dm(env_id, alice, bob)
+        .await
+        .expect("create_dm idempotent");
     assert_eq!(conv.id, conv2.id);
 
     // 反向参数顺序也命中同一 dm
-    let conv3 = s.create_dm(env_id, bob, alice).await.expect("create_dm reverse");
+    let conv3 = s
+        .create_dm(env_id, bob, alice)
+        .await
+        .expect("create_dm reverse");
     assert_eq!(conv.id, conv3.id);
 
     // dm_pairs 行数 = 1
     let p = pool().await;
-    let count: (i64,) = sqlx::query_as("SELECT count(*)::bigint FROM dm_pairs WHERE environment_id = $1")
-        .bind(env_id.0)
-        .fetch_one(&p)
-        .await
-        .unwrap();
+    let count: (i64,) =
+        sqlx::query_as("SELECT count(*)::bigint FROM dm_pairs WHERE environment_id = $1")
+            .bind(env_id.0)
+            .fetch_one(&p)
+            .await
+            .unwrap();
     assert_eq!(count.0, 1);
 }
 
@@ -149,22 +155,28 @@ async fn create_dm_concurrent_dedup() {
         let r = h.await.expect("join").expect("create_dm");
         ids.insert(r.id);
     }
-    assert_eq!(ids.len(), 1, "all concurrent create_dm must return same conv_id");
+    assert_eq!(
+        ids.len(),
+        1,
+        "all concurrent create_dm must return same conv_id"
+    );
 
     let p = pool().await;
-    let count: (i64,) = sqlx::query_as("SELECT count(*)::bigint FROM dm_pairs WHERE environment_id = $1")
-        .bind(env_id.0)
-        .fetch_one(&p)
-        .await
-        .unwrap();
+    let count: (i64,) =
+        sqlx::query_as("SELECT count(*)::bigint FROM dm_pairs WHERE environment_id = $1")
+            .bind(env_id.0)
+            .fetch_one(&p)
+            .await
+            .unwrap();
     assert_eq!(count.0, 1, "dm_pairs must have exactly 1 row");
 
     // 不应该留下空的 conv(被 rollback 的)
-    let conv_count: (i64,) = sqlx::query_as("SELECT count(*)::bigint FROM conversations WHERE environment_id = $1")
-        .bind(env_id.0)
-        .fetch_one(&p)
-        .await
-        .unwrap();
+    let conv_count: (i64,) =
+        sqlx::query_as("SELECT count(*)::bigint FROM conversations WHERE environment_id = $1")
+            .bind(env_id.0)
+            .fetch_one(&p)
+            .await
+            .unwrap();
     assert_eq!(conv_count.0, 1, "no orphan conversations");
 }
 
@@ -232,7 +244,12 @@ async fn create_channel_basic() {
     let (env_id, alice, bob) = make_env().await;
     let s = svc!();
     let conv = s
-        .create_channel(env_id, alice, vec![alice, bob], json!({"topic": "announce"}))
+        .create_channel(
+            env_id,
+            alice,
+            vec![alice, bob],
+            json!({"topic": "announce"}),
+        )
         .await
         .expect("create_channel");
     assert_eq!(conv.kind, ConversationKind::Channel);

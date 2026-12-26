@@ -5,7 +5,7 @@
 //! 1. 会话列表渲染星标标识（★ badge，对标飞书星标）
 //! 2. 星标/取消星标按钮 → POST/DELETE /v1/conversations/{id}/star，乐观实时响应
 //! 3. 星标专栏：仅星标会话，保持服务端 starred_at DESC 顺序
-//! 4. WS conversation_star_changed 帧直接驱动列表，无需刷新页面
+//! 4. WS conversation_starred 帧直接驱动列表，无需刷新页面
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { ImController } from "@/lib/controller";
@@ -13,7 +13,10 @@ import type { ImSession } from "@/lib/types";
 import type { WsStatus } from "@/lib/ws";
 import type { Conversation } from "@/lib/types";
 
-const API_BASE = process.env.NEXT_PUBLIC_IM_API_BASE ?? "http://localhost:8080";
+// REST 默认同源（Next rewrites 代理到网关，见 next.config.mjs；网关无 CORS）。
+// WS 直连网关（Next 不代理 WebSocket）。
+const API_BASE = process.env.NEXT_PUBLIC_IM_API_BASE ?? "";
+const WS_BASE = process.env.NEXT_PUBLIC_IM_WS_BASE ?? "ws://127.0.0.1:8080";
 const DEFAULT_ENV = process.env.NEXT_PUBLIC_IM_ENVIRONMENT_ID ?? "";
 const SESSION_KEY = "im.session";
 
@@ -33,7 +36,7 @@ function convTitle(c: Conversation): string {
 }
 
 export default function Page() {
-  const [controller] = useState(() => new ImController(API_BASE));
+  const [controller] = useState(() => new ImController(API_BASE, WS_BASE));
   const state = useSyncExternalStore(
     controller.store.subscribe,
     controller.store.getSnapshot,
@@ -99,7 +102,7 @@ export default function Page() {
             </button>
           </div>
           <p className="sub" style={{ marginTop: 12 }}>
-            API: {API_BASE}（NEXT_PUBLIC_IM_API_BASE 可配）
+            API: {API_BASE || "同源代理"} / WS: {WS_BASE}（NEXT_PUBLIC_IM_API_BASE / NEXT_PUBLIC_IM_WS_BASE 可配）
           </p>
         </div>
       </main>

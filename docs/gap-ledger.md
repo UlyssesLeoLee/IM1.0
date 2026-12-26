@@ -4622,3 +4622,26 @@ git 历史佐证: 两份定义**同时**由 `73f0ba8`(Day 1 引入 deploy/ 时)�
 #### 关联
 
 - §1.25 末尾「`database-url` 两处各有一份, 需要一个单一事实源」的待裁决项 —— **本条已裁决**。
+
+## 1.53 三份 competing `0007` 迁移对账 + 星标全链路落地 (2026-12-26 · lane agent/q4/59b321277677)
+
+**背景**: PR #30 合入后 `migrations/` 出现三份重号 `0007`(`0007_add_username_password_to_users.sql`、`0007_add_users_password_columns.sql`、`0007_add_users_username_password.sql`)。sqlx `Migrator::new` 对重复版本号直接报错, 任何真 PG 迁移/冒烟都起不来。
+
+**裁决**: 只保留整合方案 C `0007_add_users_username_password.sql`(username + password 列一次到位), 删除另两份冗余。迁移总数 8→9(纳入 `0009_create_conversation_stars.sql`), 表 15→16(新增 `conversation_stars`, PK `(user_id, conversation_id)` + FK CASCADE + 两个索引)。`im-migrate` 单测 / `migrations_e2e` / `migration_smoke(_pg)` 的份数/表数断言全部同步到 9/16。
+
+**星标全链路**(C-13/C-14, SRS §11 IM-STAR-001~003): 新帧 `ServerFrame::ConversationStarred`(`conversation_id`/`user_id`/`starred` 三字段必填); hub 新增 `by_user` 索引 + `Audience::User` 定向投递——星标是用户私域, 只投给星标者本人的已鉴权连接(多端同步), 不会话级广播, 不泄漏「谁星标了」; detach 回收空桶。REST `POST/DELETE /v1/conversations/{id}/star` 成功后 best-effort 发布。前端以 dev 已合入的 `frontend/`(PR #31, Next.js 15 + TS + vitest 23/23)为基, 本 lane 接线: 帧名对齐 `conversation_starred` + REST 同源代理(网关无 CORS)+ WS 独立基址。
+
+**遗留风险(未验证)**: 线上已有 `_sqlx_migrations` 若记录过被删的两份 0007 校验和, sqlx 会因 checksum/版本缺失报错——本次只在**全新库**验证, 未对既有生产库做迁移回放。生产首次迁移前需人工核对 `_sqlx_migrations` 历史。
+
+## 1.54 dev 既存「测试引用不存在 API」编译断裂修复 (2026-12-26 · lane agent/q4/59b321277677)
+
+**现象**: dev CI 的 Lint(clippy --all-targets)与 Integration 长期红——三份集成测试按**规划 API**预写, 实现从未跟上:
+1. `identity_authenticate_integration.rs`: `IdentityService::create_with_password` 签名/`access_ttl()` 不存在 → 对齐真实 API(`create_with_password(env, username, password, display_name)`、`access_ttl_seconds()`)。
+2. `identity_register_integration.rs`: `SigningKey::rs256` / `IdentityService::token_service()` / `AppError::AccountAlreadyExists` 不存在 → 实际签发为 **HS256 共享密钥**(`SigningKey{kid,key}`), 测试改写为 HS256 断言 + 独立 `TokenService` 验签。
+3. `conversation_service_test.rs`: `create_channel/create_system/create_broadcast/add_member/remove_member/leave` 六个 service 方法缺失(repository 原语齐全)→ 按 C-8 规格测试定义的语义补齐 service 层: channel 与 group 同构(creator=Owner, 2..500 人); system/broadcast 无成员; add_member DM 禁止 + 幂等; remove_member 仅 Owner + 禁自踢; leave 最后 Owner 保护(计数后删除, 并发竞态由行级删除兜底)。
+
+**顺带修正真实缺陷**: dup username 原经 `map_sqlx_error` 落 `Internal`(500)——新增 `ErrorCode::AccountAlreadyExists` / `AppError::AccountAlreadyExists`(409 / gRPC `ALREADY_EXISTS`, wire `ACCOUNT_ALREADY_EXISTS`), `create_with_password` 对 PG 23505 特判。错误码 21→22, aux-03 §B 同步登记。
+
+**顺带修正真实缺陷 2(迁移)**: `0009_create_conversation_stars.sql` 的 `+migrate Down` 段原为**激活态** DROP——而 `sqlx::migrate!` 不识别分段、整文件当 Up 执行,表会刚建就被删(0007/0008 的 Down 段是注释态,0009 漏了)。已把 Down 段改为注释态并加约定说明;真 PG 验证 `conversation_stars` 建表成功。
+
+**验证**: CI run 51885596961 Unit Tests 绿(修复前 dev 同 job 红);本地真 PG(WSL 5544)门禁与完整 Integration 以 PR #33 后续 CI 为准。`identity_register_integration` 走 testcontainers, 本机 Docker daemon 未起, 由 CI 验证。

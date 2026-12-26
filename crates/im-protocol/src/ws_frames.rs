@@ -212,6 +212,26 @@ pub enum ServerFrame {
         conversation_id: Uuid,
         user_id: Uuid,
     },
+    /// 会话星标状态变更(C-13/C-14, 2026-12-26)
+    ///
+    /// ## 本帧是实现扩展, 不在 aux-13 的冻结清单里
+    ///
+    /// aux-13 §1.2 未定义星标下行帧;WBS C-13/C-14 验收要求「星标变更经 WS
+    /// 实时生效、无需刷新页面」, 故按 `AuthOk` 的先例新增本帧(登记进
+    /// asyncapi.json, 受契约测试与 check-asyncapi 门禁覆盖)。
+    ///
+    /// ## 投递范围: 仅操作者本人的连接(Audience::User)
+    ///
+    /// 星标是**每用户私有状态**(conversation_stars 主键 = user_id +
+    /// conversation_id), 不是会话级共享事实。若按会话广播会 (a) 把「谁星标了
+    /// 本会话」泄露给其他成员, (b) 让其他成员的客户端误标星标。因此本帧携带
+    /// user_id, hub 只投递给该用户已鉴权的连接(多设备实时同步)。
+    ConversationStarred {
+        conversation_id: Uuid,
+        /// 星标状态发生变更的用户(投递过滤依据)
+        user_id: Uuid,
+        starred: bool,
+    },
     /// 心跳响应
     Pong { ts: i64 },
     /// 强制下线
@@ -323,6 +343,38 @@ mod tests {
         let s = serde_json::to_string(&frame).unwrap();
         assert!(s.contains("\"type\":\"send_message\""));
         assert!(s.contains("\"text\":\"hi\""));
+    }
+
+    #[test]
+    fn server_frame_conversation_starred_roundtrip() {
+        // C-13/C-14: 星标变更帧。wire tag 为 snake_case 的 conversation_starred,
+        // 三个字段全部必填单态(投递过滤依赖 user_id, 不允许缺失)。
+        let conv = Uuid::new_v4();
+        let user = Uuid::new_v4();
+        let frame = ServerFrame::ConversationStarred {
+            conversation_id: conv,
+            user_id: user,
+            starred: true,
+        };
+        let s = serde_json::to_string(&frame).unwrap();
+        assert!(
+            s.contains("\"type\":\"conversation_starred\""),
+            "帧 tag: {s}"
+        );
+        assert!(s.contains("\"starred\":true"));
+        let back: ServerFrame = serde_json::from_str(&s).unwrap();
+        match back {
+            ServerFrame::ConversationStarred {
+                conversation_id,
+                user_id,
+                starred,
+            } => {
+                assert_eq!(conversation_id, conv);
+                assert_eq!(user_id, user);
+                assert!(starred);
+            }
+            _ => panic!("wrong variant"),
+        }
     }
 
     // -------- ack 失败形状 (2026-10-03, 见 gap-ledger §1.7.3) --------

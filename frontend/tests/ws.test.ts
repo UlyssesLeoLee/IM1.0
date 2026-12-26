@@ -85,7 +85,7 @@ describe("ImWsClient", () => {
     expect(authedCount).toBe(1);
   });
 
-  it("服务端帧原样分发给 onFrame（含 conversation_star_changed）", async () => {
+  it("服务端帧原样分发给 onFrame（含 conversation_starred）", async () => {
     await startServer((sock) => {
       sock.on("message", (raw) => {
         const f = JSON.parse(String(raw));
@@ -100,7 +100,7 @@ describe("ImWsClient", () => {
 
     serverSockets[0].send(
       JSON.stringify({
-        type: "conversation_star_changed",
+        type: "conversation_starred",
         conversation_id: "c-1",
         user_id: "u-1",
         starred: true,
@@ -108,7 +108,7 @@ describe("ImWsClient", () => {
     );
     await waitFor(() => frames.length >= 1);
     expect(frames[0]).toMatchObject({
-      type: "conversation_star_changed",
+      type: "conversation_starred",
       conversation_id: "c-1",
       starred: true,
     });

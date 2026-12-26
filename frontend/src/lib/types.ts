@@ -6,11 +6,11 @@
 //! - `crates/im-gateway/src/http/auth_handlers.rs` — TokenResponse (guest)
 //! - `crates/im-protocol/src/ws_frames.rs` — ClientFrame / ServerFrame
 //!
-//! ⚠ `conversation_star_changed` 帧：C-13 后端验收允许 WS 推送为桩，
-//! `ServerFrame` 目前**没有**星标变体（见 ws_frames.rs 枚举）。本客户端按
-//! 下列形状预先实装接收分支（与 message_edited 等帧同样的
-//! `conversation_id` 必填单态惯例），服务端接线后无需改客户端即可生效。
-//! 在服务端推送落地前，实时性由「乐观更新 + WS 重连/事件后重拉」保证。
+//! `conversation_starred` 帧：C-13 WS 推送已落地（ULYS-365，
+//! `ServerFrame::ConversationStarred`，wire tag = snake_case `conversation_starred`）。
+//! 本客户端接收分支与后端契约逐字段对齐（`conversation_id` / `user_id` /
+//! `starred` 三字段必填单态，与 message_edited 等帧同惯例）。
+//! 星标是用户私域：服务端只投递给星标者本人的已鉴权连接（多端同步）。
 
 /** 会话 — GET /v1/conversations 的 ConversationResponse */
 export interface Conversation {
@@ -52,11 +52,11 @@ export interface ImSession {
 }
 
 /**
- * 星标状态变更帧（预期 wire 形状，服务端 C-13 桩接线后发送）。
+ * 星标状态变更帧（后端 `ServerFrame::ConversationStarred` 已实装，ULYS-365）。
  * 星标是 per-user 状态，帧带 user_id 以便多端场景区分是谁的星标。
  */
-export interface ConversationStarChangedFrame {
-  type: "conversation_star_changed";
+export interface ConversationStarredFrame {
+  type: "conversation_starred";
   conversation_id: string;
   user_id: string;
   starred: boolean;
@@ -64,7 +64,7 @@ export interface ConversationStarChangedFrame {
 
 /** 服务端帧（本客户端关心的子集；未知类型原样透传） */
 export type ImServerFrame =
-  | ConversationStarChangedFrame
+  | ConversationStarredFrame
   | { type: "auth_ok"; req_id?: string | null }
   | { type: "pong"; ts: number }
   | { type: "message_new"; message: { conversation_id?: string } & Record<string, unknown> }

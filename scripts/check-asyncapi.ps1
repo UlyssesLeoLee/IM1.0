@@ -57,11 +57,13 @@ $ErrorBodyPath = Join-Path $RepoRoot 'crates/im-protocol/src/error_body.rs'
 # Hand-verified baselines (counted by hand against the Rust on 2026-10-05;
 # ServerFrame recounted on 2026-10-07 when AuthOk was added).
 $ExpectedClientVariants = 8
-# 11 since 2026-10-07: `AuthOk` joins the enum. wire is byte-identical to the
-# hand-built JSON it replaced; the point is that it is now covered here.
-$ExpectedServerVariants = 11
+# 12 since 2026-12-26: `ConversationStarred` joins the enum (C-13/C-14 star
+# push, Audience::User). 11 since 2026-10-07: `AuthOk` joins the enum. wire is
+# byte-identical to the hand-built JSON it replaced; the point is that it is
+# now covered here.
+$ExpectedServerVariants = 12
 $ExpectedContentVariants = 6
-$ExpectedMessages = 19
+$ExpectedMessages = 20
 
 # Server frames that intentionally have no ServerFrame enum variant.
 #

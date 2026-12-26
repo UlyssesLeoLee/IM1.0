@@ -81,6 +81,7 @@ fn server_frame_kind(frame: &ServerFrame) -> &'static str {
         ServerFrame::ReactionAdded { .. } => "reaction_added",
         ServerFrame::PresenceUpdate { .. } => "presence_update",
         ServerFrame::Typing { .. } => "typing",
+        ServerFrame::ConversationStarred { .. } => "conversation_starred",
         ServerFrame::Pong { .. } => "pong",
         ServerFrame::ForceDisconnect { .. } => "force_disconnect",
     }

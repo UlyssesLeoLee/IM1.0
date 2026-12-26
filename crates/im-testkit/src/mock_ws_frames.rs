@@ -408,6 +408,28 @@ pub fn typing_broadcast_frame() -> ServerFrame {
     }
 }
 
+/// C-13/C-14 `conversation_starred` —— 强类型版
+///
+/// 实现扩展帧(aux-13 冻结清单之外, 按 AuthOk 先例登记进 asyncapi.json)。
+/// 投递范围是 Audience::User: 只发给星标状态变更用户本人的已鉴权连接。
+pub fn conversation_starred_frame(starred: bool) -> ServerFrame {
+    ServerFrame::ConversationStarred {
+        conversation_id: Uuid::parse_str(CONVERSATION_ID_DM).expect("valid uuid"),
+        user_id: Uuid::parse_str(USER_ID_SENDER).expect("valid uuid"),
+        starred,
+    }
+}
+
+/// C-13/C-14 `conversation_starred` —— JSON Value 版
+pub fn conversation_starred_json(starred: bool) -> Value {
+    json!({
+        "type": "conversation_starred",
+        "conversation_id": CONVERSATION_ID_DM,
+        "user_id": USER_ID_SENDER,
+        "starred": starred,
+    })
+}
+
 /// §1.2.11 `pong` —— 强类型版
 pub fn pong_frame() -> ServerFrame {
     ServerFrame::Pong { ts: PING_TS_MS }
@@ -592,5 +614,15 @@ mod tests {
         assert_eq!(body.code, "VALIDATION_ERROR");
         assert_eq!(body.details.len(), 1);
         assert_eq!(body.details[0].field, "content.text");
+    }
+
+    #[test]
+    fn conversation_starred_frame_and_json_agree() {
+        // C-13/C-14: 强类型帧与 JSON mock 必须表达同一帧(star/unstar 两态)。
+        for starred in [true, false] {
+            let typed = serde_json::to_value(conversation_starred_frame(starred)).expect("序列化");
+            assert_eq!(typed, conversation_starred_json(starred));
+            assert_eq!(typed["type"], "conversation_starred");
+        }
     }
 }

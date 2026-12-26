@@ -23,6 +23,7 @@
 | 1.4.0 | 2026-10-03 | 架构师 (Mavis 接手 agent per DEC-008) | 新增 §1.1.4 移除 17 处 blanket lint 压制(修 30 个真实 error, clippy 改为真干净)、§1.1.5 补 `gap-ledger.md` 缺口台账文档 |
 | 1.5.0 | 2026-10-03 | 架构师 (Mavis 接手 agent per DEC-008) | 新增 §1.1.6 WS 心跳超时**实际不生效**(功能缺陷, 文档与实现不符)+ ps1 编码修复(10 个 .ps1 在 Windows PowerShell 5.1 下 ParserError)。新增 `scripts/lint-ps1-encoding.ps1` 并挂进 CI `sast` job |
 | 1.6.0 | 2026-10-03 | 架构师 (Mavis 接手 agent per DEC-008) | 新增 §1.1.7 **CI 4 个 job 全红**(ubuntu runner 缺 protoc, 致 im-proto 编译失败, 已修)。**更正 §1.1.2**: 该节标题原标 `[GATES-GREEN]`, 实为本机全绿而 CI 一直红, 标题改为 `[LOCAL-GREEN / CI-RED-已修]`; 同时更正其"deploy-dev job 名未确认未修"一条(已于 `56eef9c` 修复) |
+| 1.7.0 | 2026-12-26 | Q4 (agent) | 新增 §1.1.8 C-13/C-14 会话星标全链路(WS `conversation_starred` 定向推送 + `frontend/` Next.js 演示)+ 迁移门禁对账(三份 competing 0007 去重、8→9 迁移 / 15→16 表)+ 下一阶段 ULYS-372..379 派发记录 |
 
 ---
 
@@ -434,6 +435,30 @@ F-1(Docker 死)导致无法完整验证回归。
 - Rust:`rust:1-slim` 自动拉最新(stable rolling tag,2026-08 系统为 1.98.0);CI 用 `dtolnay/rust-toolchain@stable`
 - PostgreSQL:`postgres:18.6` 锁 patch level(2026-08-26 per Ulysses 指令);升级到 18.7 / 19.x 时先在 staging 跑一周
 - 详细 spec 见 `Platform-Specifics.md` §5
+
+### 1.1.8 C-13/C-14 会话星标全链路落地 + 迁移门禁对账 (2026-12-26) [STAR-DELIVERED]
+
+- **C-13 WS 推送补齐**(ULYS-365):新帧 `ServerFrame::ConversationStarred`
+  (`conversation_starred`),hub 新增 `by_user` 索引 + `Audience::User` 定向投递
+  (只投给星标者本人的已鉴权连接,多端同步;不泄漏"谁星标了")。star/unstar REST
+  成功后 best-effort 发布。契约/testkit/asyncapi 门禁同批更新:server 变体 11→12、
+  判别式 25→26、asyncapi messages 19→20。样例见 aux-13 §1.2.13。
+- **C-14 前端**(ULYS-367):repo 首个前端 `frontend/`(Next.js 15 App Router +
+  TS + vitest 23/23,commit 1a5314c 经 PR #31 合入 dev)。游客登录 → DM → ★ 星标/
+  取消(乐观更新 + REST 确认)→ WS 帧实时翻转徽标 → 「已星标」tab(starred_at DESC)。
+  ULYS-365 接线批:接收分支帧名由预实装的 `conversation_star_changed` 对齐后端
+  真实契约 `conversation_starred`;REST 改走 Next rewrites 同源代理(网关无 CORS),
+  WS 独立基址直连。`scripts/seed-demo-env.sh` 种演示 environment,
+  `scripts/e2e-star-demo.sh` + `frontend/scripts/e2e-star.mjs` 三连接真端到端。
+- **迁移门禁对账**:PR #30 合并带入三份 competing 0007(重复版本号会让
+  `Migrator::new` 直接报错)——删两份冗余,只留整合方案 C
+  (`0007_add_users_username_password.sql`);0009(conversation_stars)纳入后
+  迁移数 8→9、表数 15→16,`im-migrate` 单测 / `migrations_e2e` /
+  `migration_smoke(_pg)` 全部同步。
+- **下一阶段已派发**(ULYS-372..379):Stage 1 并行 D-3(NATS)/ D-4(Valkey 限流)/
+  E-2+E-4(集成+安全测试)/ F-1+F-2(Docker+K3s);Stage 2 E-3 冒烟 / E-1 覆盖率 /
+  WBS 对账;协议形状三项决策挂 ULYS-379 待 PM。网络前提已变化:GitHub / Docker Hub
+  2026-12-26 恢复可达(Docker Desktop daemon 仍需拉起)。
 
 ---
 

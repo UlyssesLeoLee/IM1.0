@@ -378,7 +378,7 @@ async fn run_ws_loop(
                                     // 放在回 auth_ok **之前**: 若连接没能进索引, 它能
                                     // 收发自己的消息却收不到任何别人的, 且**没有报错**,
                                     // 用户只会以为对方没发言。
-                                    hub.mark_authenticated(conn_id, conv_ids.iter().copied());
+                                    hub.mark_authenticated(conn_id, uid, conv_ids.iter().copied());
                                     tracing::info!(
                                         user_id = %uid,
                                         session_id = %state.session_id(),

@@ -135,7 +135,7 @@ export class ConversationStore {
   }
 
   /**
-   * 应用一次星标状态变更（乐观更新 / WS `conversation_star_changed` 帧共用）。
+   * 应用一次星标状态变更（乐观更新 / WS `conversation_starred` 帧共用）。
    * 纯状态操作，不发请求、不刷新页面 —— 验收 #4 的客户端半边。
    */
   applyStarChange(convId: string, starred: boolean): void {
