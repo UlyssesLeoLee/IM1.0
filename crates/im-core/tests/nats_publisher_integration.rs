@@ -75,6 +75,14 @@ async fn stream_message_count(p: &NatsEventPublisher) -> u64 {
         .messages
 }
 
+/// 同一二进制内的用例默认并行跑。三个**真实 publish** 的用例
+/// (stream 消息数 / 全局发布成功计数 / roundtrip 消费 / 丢弃计数守卫)
+/// 会互相干扰: 计数断言假设「窗口内没有别的发布者」, roundtrip 消费者
+/// 也会收到邻居用例发布的消息。用 async-aware 锁把它们串行化;
+/// 不 publish 的用例不受影响。(std Mutex 跨 await 会被 clippy
+/// await_holding_lock 拒绝, 故用 tokio::sync::Mutex。)
+static PUBLISH_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// 决定性用例: 事件真的进了 JetStream
 ///
 /// 断言的是**服务端 stream 的消息数**, 不是返回值。这才能区分
@@ -84,6 +92,7 @@ async fn published_event_lands_in_jetstream() {
     let Some(p) = connect_or_skip("published_event_lands_in_jetstream").await else {
         return;
     };
+    let _guard = PUBLISH_LOCK.lock().await;
 
     let before = stream_message_count(&p).await;
     let published_before = published_event_count();
@@ -118,6 +127,8 @@ async fn real_publisher_never_counts_as_dropped() {
     let Some(p) = connect_or_skip("real_publisher_never_counts_as_dropped").await else {
         return;
     };
+    // 本用例也真实 publish: 不串行化会污染邻居的全局成功计数断言。
+    let _guard = PUBLISH_LOCK.lock().await;
 
     let dropped_before = im_core::event::publisher::dropped_event_count();
     p.publish("im.message.recalled", b"{\"probe\":1}")
@@ -236,3 +247,105 @@ async fn readiness_check_is_local_and_not_io_bound() {
 // 之所以放在那里而不是这里: subject 校验发生在**任何网络动作之前**, 所以它
 // 不需要 NATS; 把它放进集成测试文件会让人误以为它需要 NATS, 从而在没有
 // NATS 的环境下被静默跳过 —— 而这正是本文件要消灭的那类假绿。
+
+/// D-3 (ULYS-372, 2026-12-26): publish→consume **roundtrip**。
+///
+/// 既有用例断言「stream 消息数增加」—— 那证明事件被服务端**持久化**了, 但
+/// 证明不了消费端能把它**取回来**。本用例建一个 ephemeral pull consumer
+/// (`DeliverPolicy::New`: 只收 consumer 创建**之后**发布的消息, 不受其他
+/// 用例在共享 stream 里的残留消息影响), 把 created / recalled / deleted
+/// 三个 topic 逐条取回, 断言 subject 与 payload 字节级一致、顺序一致。
+///
+/// 注: `im.message.deleted` 目前**没有服务层生产者**(消息状态机有 deleted
+/// 终态, 但删除路径尚未实装); publisher 层支持该 topic(`validate_subject`
+/// 不做 topic 白名单, `im.>` 全收), 本用例在 publisher 层直接验证它,
+/// 删除路径实装后无需改这里。
+#[tokio::test]
+async fn publish_roundtrip_consumes_all_three_message_topics() {
+    use futures::StreamExt;
+
+    let Some(p) = connect_or_skip("publish_roundtrip_consumes_all_three_message_topics").await
+    else {
+        return;
+    };
+    // 与 published_event_lands_in_jetstream 串行: 它的 publish 会混进本消费者,
+    // 也会污染它自己的全局计数断言。
+    let _guard = PUBLISH_LOCK.lock().await;
+
+    let stream = p
+        .jetstream()
+        .get_stream(EVENT_STREAM)
+        .await
+        .expect("connect ensures IM_EVENTS");
+    let consumer = stream
+        .create_consumer(async_nats::jetstream::consumer::pull::Config {
+            filter_subject: "im.message.>".to_string(),
+            deliver_policy: async_nats::jetstream::consumer::DeliverPolicy::New,
+            ack_policy: async_nats::jetstream::consumer::AckPolicy::Explicit,
+            ..Default::default()
+        })
+        .await
+        .expect("create ephemeral pull consumer");
+
+    let topics = [
+        "im.message.created",
+        "im.message.recalled",
+        "im.message.deleted",
+    ];
+    let mut expected: Vec<(String, String)> = Vec::new();
+    for topic in topics {
+        let payload = format!(
+            r#"{{"roundtrip":"{}","topic":"{topic}"}}"#,
+            uuid::Uuid::new_v4()
+        );
+        p.publish(topic, payload.as_bytes())
+            .await
+            .expect("publish must succeed");
+        expected.push((topic.to_string(), payload));
+    }
+
+    let mut batch = consumer
+        .fetch()
+        .max_messages(expected.len())
+        .expires(std::time::Duration::from_secs(10))
+        .messages()
+        .await
+        .expect("fetch batch");
+    let mut got: Vec<(String, String)> = Vec::new();
+    while let Some(msg) = batch.next().await {
+        let msg = msg.expect("delivery must not error");
+        got.push((
+            msg.subject.to_string(),
+            String::from_utf8(msg.payload.to_vec()).expect("payload is utf-8"),
+        ));
+        msg.ack().await.expect("ack");
+    }
+    assert_eq!(
+        got, expected,
+        "消费端必须按发布顺序取回三个事件, subject 与 payload 逐字节一致"
+    );
+}
+
+/// aux-08 §D.3 把「`dlq.*` consumer 持久化 7 天」写成存储策略。既有用例只
+/// 断言 DLQ stream **存在**; 本用例把 `max_age` 钉在规范值上 —— 谁改了
+/// 留存期, 这里会红, 而不是让死信静默提前过期、失去追溯能力。
+///
+/// 副本数不在本用例断言: aux-08 未给事件 stream 的副本数口径, 实现取
+/// async-nats 默认(R1, 单节点 dev/CI 形态); 集群部署的 R>1 属部署决策。
+#[tokio::test]
+async fn dlq_stream_retention_matches_aux08_seven_days() {
+    let Some(p) = connect_or_skip("dlq_stream_retention_matches_aux08_seven_days").await else {
+        return;
+    };
+
+    let dlq = p
+        .jetstream()
+        .get_stream(im_core::event::publisher::DLQ_STREAM)
+        .await
+        .expect("connect ensures the DLQ stream");
+    assert_eq!(
+        dlq.cached_info().config.max_age,
+        std::time::Duration::from_secs(7 * 24 * 60 * 60),
+        "aux-08 §D.3: DLQ 留存 7 天"
+    );
+}
