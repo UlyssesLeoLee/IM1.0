@@ -47,8 +47,8 @@ date: 2026-09-20 JST
 ### lane 状态更新
 
 - 🟢 `lane-config-wireup` (D-1 + C-6) — **Done**
-- 🟢 `lane-frontend-demo` — **Unblocked** (main bin 现在可启动, 等 C-9 messages handler 后实际跑 WS 端到端)
-- ⚪ `lane-infra-k3s` — Waiting (F-1 Docker daemon Blocker, Ulysses 手动解)
+- 🟢 `lane-frontend-demo` — **Delivered** (2026-12-26, ULYS-367: `frontend/` Next.js 14 演示落地, C-13 星标 REST + WS `conversation_starred` 多端同步对接完成, vitest/tsc/build 三门禁绿)
+- 🟢 `lane-infra-k3s` — **Dispatched** (2026-12-26, ULYS-375 F-1/F-2 → Fable: GitHub/Docker Hub 已恢复可达, Docker Desktop daemon 待拉起; 不再等 Ulysses 手动解)
 - ⚪ `lane-deploy-acceptance` — Waiting
 
 ### 关键路径剩余

@@ -473,6 +473,12 @@ target/criterion/
 
 冻结时点对应的实现:
 - WS 帧类型:`auth` / `send_message` / `edit_message` / `recall_message` / `react` / `mark_read` / `typing` / `ping`(client 8)+ `connected` / `ack` / `message_new` / `message_edited` / `message_recalled` / `reaction_added` / `presence_update` / `pong` / `force_disconnect`(server 9 unique)= 17 unique types
+
+> **冻结后实现扩展**(不改冻结帧形状,asyncapi 标 `x-im-spec-status: "undeclared"` +
+> `x-im-implementation-status: "emitted"`):`auth_ok`、server `typing`、
+> `conversation_starred`(C-13/C-14 会话星标,2026-12-26,见 aux-13 §1.2.13)。
+> `ServerFrame` enum 现为 12 变体,契约门禁 `ws_frames_contract.rs` 与
+> `scripts/check-asyncapi.ps1` 已同步(12 变体 / 26 判别式 / 20 messages)。
 - gRPC 22 RPC:见 §3.3 表(ExchangeToken / AuthenticateGuest / RefreshToken / ValidateAccessToken / LinkAccount / Logout / CreateConversation / ListConversations / GetConversation / SendMessage / ListMessages / EditMessage / RecallMessage / ReactMessage / MarkRead / SendFriendRequest / RespondFriendRequest / BlockUser / ListFriends / PresignMedia / GetMe / UpdateMe)
 - REST 26 端点(7 类):鉴权 5 / 会话 5 / 消息 5 / 好友 4 / 媒体 2 / 用户资料 2 / 健康 3(见 §3.1.1-§3.1.7)
 

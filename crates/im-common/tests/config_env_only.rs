@@ -272,8 +272,14 @@ fn st_start_script_env_vars_alone_satisfy_the_config_contract() {
     // 不能直接拿来喂, 故这里给等价的字面量)
     const REQUIRED: &[(&str, &str)] = &[
         ("IM_HTTP_PORT", "18080"),
-        ("IM_POSTGRES_URL", "postgres://leo19@127.0.0.1:5544/postgres"),
-        ("IM_JWT_SIGNING_KEYS", r#"[{"kid":"v1","key":"k1","active":true}]"#),
+        (
+            "IM_POSTGRES_URL",
+            "postgres://leo19@127.0.0.1:5544/postgres",
+        ),
+        (
+            "IM_JWT_SIGNING_KEYS",
+            r#"[{"kid":"v1","key":"k1","active":true}]"#,
+        ),
         ("IM_REFRESH_PEPPER", "pepper-value"),
         ("IM_EVENT_PUBLISHER", r#"{"kind":"stub","nats_url":""}"#),
     ];
@@ -316,7 +322,11 @@ fn st_start_script_env_vars_alone_satisfy_the_config_contract() {
         "DSN 必须来自 IM_POSTGRES_URL"
     );
     assert_eq!(cfg.refresh_pepper_plain(), "pepper-value");
-    assert_eq!(cfg.jwt_signing_keys.len(), 1, "签名密钥必须从 JSON 数组喂进来");
+    assert_eq!(
+        cfg.jwt_signing_keys.len(),
+        1,
+        "签名密钥必须从 JSON 数组喂进来"
+    );
     assert_eq!(cfg.jwt_signing_keys[0].kid, "v1");
     assert_eq!(
         cfg.event_publisher.kind,

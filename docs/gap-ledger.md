@@ -4622,3 +4622,13 @@ git 历史佐证: 两份定义**同时**由 `73f0ba8`(Day 1 引入 deploy/ 时)�
 #### 关联
 
 - §1.25 末尾「`database-url` 两处各有一份, 需要一个单一事实源」的待裁决项 —— **本条已裁决**。
+
+## 1.53 三份 competing `0007` 迁移对账 + 星标全链路落地 (2026-12-26 · lane agent/q4/59b321277677)
+
+**背景**: PR #30 合入后 `migrations/` 出现三份重号 `0007`(`0007_add_username_password_to_users.sql`、`0007_add_users_password_columns.sql`、`0007_add_users_username_password.sql`)。sqlx `Migrator::new` 对重复版本号直接报错, 任何真 PG 迁移/冒烟都起不来。
+
+**裁决**: 只保留整合方案 C `0007_add_users_username_password.sql`(username + password 列一次到位), 删除另两份冗余。迁移总数 8→9(纳入 `0009_create_conversation_stars.sql`), 表 15→16(新增 `conversation_stars`, PK `(user_id, conversation_id)` + FK CASCADE + 两个索引)。`im-migrate` 单测 / `migrations_e2e` / `migration_smoke(_pg)` 的份数/表数断言全部同步到 9/16。
+
+**星标全链路**(C-13/C-14, SRS §11 IM-STAR-001~003): 新帧 `ServerFrame::ConversationStarred`(`conversation_id`/`user_id`/`starred` 三字段必填); hub 新增 `by_user` 索引 + `Audience::User` 定向投递——星标是用户私域, 只投给星标者本人的已鉴权连接(多端同步), 不会话级广播, 不泄漏「谁星标了」; detach 回收空桶。REST `POST/DELETE /v1/conversations/{id}/star` 成功后 best-effort 发布。前端 `frontend/`(Next.js 14 + TS + vitest)游客登录→DM→星标→WS 实时翻转→「已星标」tab。
+
+**遗留风险(未验证)**: 线上已有 `_sqlx_migrations` 若记录过被删的两份 0007 校验和, sqlx 会因 checksum/版本缺失报错——本次只在**全新库**验证, 未对既有生产库做迁移回放。生产首次迁移前需人工核对 `_sqlx_migrations` 历史。

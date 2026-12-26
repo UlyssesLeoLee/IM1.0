@@ -468,6 +468,17 @@ fn every_server_frame_with_none_options_matches_the_spec() {
             .unwrap(),
         ),
         (
+            // C-13/C-14 实现扩展帧: 星标变更, Audience::User 定向投递。
+            "ServerFrame::ConversationStarred",
+            "conversation_starred",
+            serde_json::to_value(ServerFrame::ConversationStarred {
+                conversation_id: id,
+                user_id: id,
+                starred: true,
+            })
+            .unwrap(),
+        ),
+        (
             "ServerFrame::Pong",
             "pong",
             serde_json::to_value(ServerFrame::Pong { ts: 1 }).unwrap(),
@@ -484,8 +495,8 @@ fn every_server_frame_with_none_options_matches_the_spec() {
 
     assert_eq!(
         cases.len(),
-        11,
-        "ServerFrame 应有 11 个变体(2026-10-07 起 AuthOk 计入); 数量对不上说明本测试漏了或多了某个变体"
+        12,
+        "ServerFrame 应有 12 个变体(2026-10-07 起 AuthOk 计入; 2026-12-26 起 ConversationStarred 计入); 数量对不上说明本测试漏了或多了某个变体"
     );
     for (label, wire, v) in cases {
         assert_all_none_frame_matches_required(label, "server", "type", wire, &v);
@@ -726,8 +737,8 @@ fn every_payload_schema_documents_its_discriminator() {
         }
     }
     assert_eq!(
-        checked, 25,
-        "带判别常量的 schema 应有 19 个帧(8 client + 10 server + 1 auth_ok) \
-         + 6 个 content = 25 个; 实际 {checked}"
+        checked, 26,
+        "带判别常量的 schema 应有 20 个帧(8 client + 11 server + 1 auth_ok) \
+         + 6 个 content = 26 个; 实际 {checked}"
     );
 }

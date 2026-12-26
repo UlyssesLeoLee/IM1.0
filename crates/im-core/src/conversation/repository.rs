@@ -184,11 +184,8 @@ pub trait ConversationRepository: Send + Sync {
         -> Result<Vec<ConversationMember>, AppError>;
 
     /// 标记会话为星标(幂等:已星标则无操作,返回 false)
-    async fn star_conversation(
-        &self,
-        user: UserId,
-        conv: ConversationId,
-    ) -> Result<bool, AppError>;
+    async fn star_conversation(&self, user: UserId, conv: ConversationId)
+        -> Result<bool, AppError>;
 
     /// 取消会话星标(幂等:未星标则无操作,返回 false)
     async fn unstar_conversation(

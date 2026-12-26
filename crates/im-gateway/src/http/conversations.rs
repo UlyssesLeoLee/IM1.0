@@ -314,8 +314,13 @@ pub async fn list(
 /// POST /v1/conversations/{id}/star
 ///
 /// 标记会话为星标。成员校验在 `ConversationService::star` 内做。
+///
+/// C-13/C-14: 写成功后向操作者本人的全部已鉴权 WS 连接推
+/// `conversation_starred` 帧(Audience::User), 多设备实时同步、无需刷新。
+/// 推送失败(无人在线)不影响 REST 结果 —— 星标已持久化, 重连后列表即正确。
 pub async fn star(
     app: web::Data<AppState>,
+    hub: web::Data<crate::ws::hub::WsHub>,
     auth: AuthedUser,
     path: web::Path<ConversationId>,
 ) -> Result<HttpResponse, actix_web::Error> {
@@ -325,6 +330,11 @@ pub async fn star(
         .star(conv, auth.user_id)
         .await
         .map_err(http_err)?;
+    hub.publish(im_protocol::ws_frames::ServerFrame::ConversationStarred {
+        conversation_id: conv.0,
+        user_id: auth.user_id.0,
+        starred,
+    });
     Ok(HttpResponse::Ok().json(serde_json::json!({
         "conversation_id": conv,
         "starred": starred,
@@ -334,8 +344,11 @@ pub async fn star(
 /// DELETE /v1/conversations/{id}/star
 ///
 /// 取消会话星标。成员校验在 `ConversationService::unstar` 内做。
+///
+/// C-13/C-14: 同 `star`, 写成功后推 `conversation_starred{starred:false}`。
 pub async fn unstar(
     app: web::Data<AppState>,
+    hub: web::Data<crate::ws::hub::WsHub>,
     auth: AuthedUser,
     path: web::Path<ConversationId>,
 ) -> Result<HttpResponse, actix_web::Error> {
@@ -345,6 +358,11 @@ pub async fn unstar(
         .unstar(conv, auth.user_id)
         .await
         .map_err(http_err)?;
+    hub.publish(im_protocol::ws_frames::ServerFrame::ConversationStarred {
+        conversation_id: conv.0,
+        user_id: auth.user_id.0,
+        starred: !unstarred,
+    });
     Ok(HttpResponse::Ok().json(serde_json::json!({
         "conversation_id": conv,
         "starred": !unstarred,
@@ -416,7 +434,10 @@ mod tests {
             "starred": true,
         });
         assert_eq!(body["starred"], true);
-        assert_eq!(body["conversation_id"].as_str().unwrap(), conv_id.0.to_string());
+        assert_eq!(
+            body["conversation_id"].as_str().unwrap(),
+            conv_id.0.to_string()
+        );
     }
 
     #[test]
@@ -427,6 +448,9 @@ mod tests {
             "starred": false,
         });
         assert_eq!(body["starred"], false);
-        assert_eq!(body["conversation_id"].as_str().unwrap(), conv_id.0.to_string());
+        assert_eq!(
+            body["conversation_id"].as_str().unwrap(),
+            conv_id.0.to_string()
+        );
     }
 }
