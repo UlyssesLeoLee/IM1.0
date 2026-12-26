@@ -135,6 +135,134 @@ impl ConversationService {
         Ok(conv)
     }
 
+    /// Channel:与 Group 同构(creator=Owner,最小 2 人 / 上限 500),kind=channel。
+    /// C-8 规格(ULYS-148)的 channel 创建入口;只读语义(谁可发言)由消息层约束。
+    pub async fn create_channel(
+        &self,
+        env: EnvironmentId,
+        creator: UserId,
+        members: Vec<UserId>,
+        metadata: Value,
+    ) -> Result<Conversation, AppError> {
+        if members.len() < 2 {
+            return Err(AppError::Validation(
+                "channel needs at least 2 members".into(),
+            ));
+        }
+        if members.len() > 500 {
+            return Err(AppError::Validation("channel too large (max 500)".into()));
+        }
+
+        let conv = self
+            .repo
+            .create(env, ConversationKind::Channel, metadata)
+            .await?;
+
+        self.repo
+            .add_member(conv.id, creator, MemberRole::Owner)
+            .await?;
+        for m in members {
+            if m != creator {
+                self.repo.add_member(conv.id, m, MemberRole::Member).await?;
+            }
+        }
+        Ok(conv)
+    }
+
+    /// System 会话:无成员(系统消息容器),kind=system。
+    pub async fn create_system(
+        &self,
+        env: EnvironmentId,
+        metadata: Value,
+    ) -> Result<Conversation, AppError> {
+        self.repo
+            .create(env, ConversationKind::System, metadata)
+            .await
+    }
+
+    /// Broadcast 会话:无成员(广播容器),kind=broadcast。
+    pub async fn create_broadcast(
+        &self,
+        env: EnvironmentId,
+        metadata: Value,
+    ) -> Result<Conversation, AppError> {
+        self.repo
+            .create(env, ConversationKind::Broadcast, metadata)
+            .await
+    }
+
+    /// 加成员(C-8):DM 禁止;已是成员 → 幂等成功;新成员以 Member 角色加入。
+    pub async fn add_member(&self, conv: ConversationId, user: UserId) -> Result<(), AppError> {
+        let c = self
+            .repo
+            .find_by_id(conv)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("conversation {conv:?}")))?;
+        if c.kind == ConversationKind::Dm {
+            return Err(AppError::Validation("cannot add members to a DM".into()));
+        }
+        if self.repo.is_member(conv, user).await? {
+            return Ok(());
+        }
+        self.repo.add_member(conv, user, MemberRole::Member).await
+    }
+
+    /// 踢人(C-8):仅 Owner 可操作;Owner 不能踢自己(须先转让)。
+    pub async fn remove_member(
+        &self,
+        conv: ConversationId,
+        actor: UserId,
+        target: UserId,
+    ) -> Result<(), AppError> {
+        let members = self.repo.list_members(conv).await?;
+        let actor_role = members.iter().find(|m| m.user_id == actor).map(|m| m.role);
+        if actor_role != Some(MemberRole::Owner) {
+            return Err(AppError::Forbidden(
+                "only the owner can remove members".into(),
+            ));
+        }
+        if actor == target {
+            return Err(AppError::Validation(
+                "owner cannot remove self; transfer ownership first".into(),
+            ));
+        }
+        self.repo.remove_member(conv, target).await
+    }
+
+    /// 退出会话(C-8),返回移除的成员行数(幂等:非成员返回 0)。
+    ///
+    /// Group/Channel 的**最后一名 Owner** 不允许退出(须先转让),否则会话
+    /// 落入无主状态。DM 无 Owner 概念,直接退出。
+    /// 注:owner 计数与删除是两步(非单事务),并发双退的极端竞态由
+    /// `conversation_members` 的行级删除语义兜底(至多删掉已存在的行)。
+    pub async fn leave(&self, conv: ConversationId, user: UserId) -> Result<usize, AppError> {
+        let c = self
+            .repo
+            .find_by_id(conv)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("conversation {conv:?}")))?;
+        if !self.repo.is_member(conv, user).await? {
+            return Ok(0);
+        }
+        if matches!(c.kind, ConversationKind::Group | ConversationKind::Channel) {
+            let members = self.repo.list_members(conv).await?;
+            let me = members.iter().find(|m| m.user_id == user);
+            if me.map(|m| m.role) == Some(MemberRole::Owner) {
+                let owners = members
+                    .iter()
+                    .filter(|m| m.role == MemberRole::Owner)
+                    .count();
+                if owners <= 1 {
+                    return Err(AppError::Validation(
+                        "last owner must not leave; transfer ownership first".into(),
+                    ));
+                }
+            }
+        }
+        self.repo.remove_member(conv, user).await?;
+        Ok(1)
+    }
+
     pub async fn list_user_conversations(
         &self,
         user: UserId,

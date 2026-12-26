@@ -1,6 +1,6 @@
 //! 统一错误类型 —— IM1.0 错误码单一来源
 //!
-//! 依据: docs/templates/04-detailed-design/auxiliary/aux-03-error-code-registry.md §B (21 项)
+//! 依据: docs/templates/04-detailed-design/auxiliary/aux-03-error-code-registry.md §B (22 项)
 //!       docs/ImplementationSpec.md §5.1
 //!
 //! 关键原则:
@@ -19,7 +19,7 @@
 use strum::AsRefStr;
 use thiserror::Error;
 
-/// IM1.0 全部错误码枚举(21 项,2026-08-23 自审新增 `FriendRequestNotFound`)
+/// IM1.0 全部错误码枚举(22 项;2026-12-26 新增 `AccountAlreadyExists`,C-3 dup username 409)
 ///
 /// 字符串形式即 wire format 的 `code` 字段值
 #[derive(Debug, Clone, Copy, PartialEq, Eq, AsRefStr)]
@@ -37,6 +37,7 @@ pub enum ErrorCode {
     AccountBanned,          // 403
     AccountSuspended,       // 403
     AccountMergeConflict,   // 409
+    AccountAlreadyExists,   // 409(C-3 dup username)
     FriendRequestExists,    // 409
     FriendRequestNotFound,  // 404
     UserBlocked,            // 403
@@ -68,6 +69,7 @@ impl ErrorCode {
             ErrorCode::AccountBanned => "ACCOUNT_BANNED",
             ErrorCode::AccountSuspended => "ACCOUNT_SUSPENDED",
             ErrorCode::AccountMergeConflict => "ACCOUNT_MERGE_CONFLICT",
+            ErrorCode::AccountAlreadyExists => "ACCOUNT_ALREADY_EXISTS",
             ErrorCode::FriendRequestExists => "FRIEND_REQUEST_EXISTS",
             ErrorCode::FriendRequestNotFound => "FRIEND_REQUEST_NOT_FOUND",
             ErrorCode::UserBlocked => "USER_BLOCKED",
@@ -94,6 +96,7 @@ impl ErrorCode {
             InvalidStateTransition
             | RecallWindowExpired
             | AccountMergeConflict
+            | AccountAlreadyExists
             | FriendRequestExists => 409,
             RateLimited => 429,
             InternalError => 500,
@@ -119,6 +122,7 @@ impl ErrorCode {
             | RecallWindowExpired
             | AccountMergeConflict
             | FriendRequestExists => "FAILED_PRECONDITION",
+            AccountAlreadyExists => "ALREADY_EXISTS",
             RateLimited => "RESOURCE_EXHAUSTED",
             InternalError => "INTERNAL",
             ServiceUnavailable => "UNAVAILABLE",
@@ -150,6 +154,7 @@ impl std::str::FromStr for ErrorCode {
             "ACCOUNT_BANNED" => EC::AccountBanned,
             "ACCOUNT_SUSPENDED" => EC::AccountSuspended,
             "ACCOUNT_MERGE_CONFLICT" => EC::AccountMergeConflict,
+            "ACCOUNT_ALREADY_EXISTS" => EC::AccountAlreadyExists,
             "FRIEND_REQUEST_EXISTS" => EC::FriendRequestExists,
             "FRIEND_REQUEST_NOT_FOUND" => EC::FriendRequestNotFound,
             "USER_BLOCKED" => EC::UserBlocked,
@@ -204,6 +209,9 @@ pub enum AppError {
     #[error("account merge conflict: target external identity already bound")]
     AccountMergeConflict,
 
+    #[error("account already exists: username taken in this environment")]
+    AccountAlreadyExists,
+
     #[error("friend request already exists")]
     FriendRequestExists,
 
@@ -253,6 +261,7 @@ impl AppError {
             AccountBanned => ErrorCode::AccountBanned,
             AccountSuspended => ErrorCode::AccountSuspended,
             AccountMergeConflict => ErrorCode::AccountMergeConflict,
+            AccountAlreadyExists => ErrorCode::AccountAlreadyExists,
             FriendRequestExists => ErrorCode::FriendRequestExists,
             FriendRequestNotFound(_) => ErrorCode::FriendRequestNotFound,
             UserBlocked => ErrorCode::UserBlocked,

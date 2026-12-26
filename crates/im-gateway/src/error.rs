@@ -46,6 +46,7 @@ fn i18n_key_for(code: &ErrorCode) -> &'static str {
         AccountBanned => "auth.account.banned",
         AccountSuspended => "auth.account.suspended",
         AccountMergeConflict => "auth.account.merge_conflict",
+        AccountAlreadyExists => "auth.account.already_exists",
         FriendRequestExists => "friend.request_exists",
         FriendRequestNotFound => "friend.request_not_found",
         UserBlocked => "user.blocked",

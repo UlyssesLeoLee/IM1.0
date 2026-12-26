@@ -269,7 +269,13 @@ impl UserRepository for PgUserRepository {
         .bind(password_hash)
         .fetch_one(&self.pool)
         .await
-        .map_err(map_sqlx_error)?;
+        .map_err(|e| match &e {
+            // dup username(env 内唯一)→ 409,而非 500(C-3 / SRS IM-ID-001)
+            sqlx::Error::Database(db) if db.code().as_deref() == Some("23505") => {
+                AppError::AccountAlreadyExists
+            }
+            _ => map_sqlx_error(e),
+        })?;
         Ok(row.into_user())
     }
 }
