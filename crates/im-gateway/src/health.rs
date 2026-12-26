@@ -46,7 +46,10 @@ pub async fn healthz() -> HttpResponse {
 /// |---|---|---|
 /// | **PostgreSQL** | ✅ 查 | 唯一有**真实失败模式**的依赖: 网关每个业务端点都要它。查不到就等于「接了流量也全部 500」, 这正是 readiness 该拦下的情况 |
 /// | **NATS** | ✅ 查 | `DetailedDesign §5` 与 `ImplementationSpec §3.1.7` 都明确要求。2026-10-05 起**真的能查了**: `AppState` 之外的 `readiness_publisher` 让本端点拿到 `EventPublisher`, 由 `PublisherReadiness::readiness()` 读 `async_nats` 客户端的本地连接状态。此前这里写的是「拿不到 publisher 实例」—— 那在 D-3 落地后已经不成立, 留着就是一句假话 |
-/// | Valkey | ❌ 不查 | **D-4 未落地**, 配置里没有对应字段, 代码里没有客户端。`DetailedDesign §5` 要求「全部可达才 200」, 但 Valkey 尚不存在 —— 若强行查, readyz 永远返 503, 整个部署起不来。宁可少查并显式声明, 也不要把 Pod 永久判死 |
+/// | Valkey | ❌ 不查(软依赖) | **D-4 已落地**: 限流器在 `crates/im-gateway/src/rate_limit/`,
+///   `IM_VALKEY_URL` 已接入 `AppConfig`(选填)。readyz 仍**不强制**查 Valkey:
+///   限流依赖抖动时走 fail-open 放行消息, 不把 Pod 因此判死; 未配置
+///   `IM_VALKEY_URL` 时限流模块启动 warn 后不拦截(见 `rate_limit/mod.rs`)。|
 ///
 /// ## 为什么 NATS 探针**不发网络请求**
 ///

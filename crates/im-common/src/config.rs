@@ -243,6 +243,12 @@ pub struct AppConfig {
     /// 消息最大字节数 (per environments.settings + SRS §16.4)
     #[serde(default = "default_max_msg_size")]
     pub max_message_size_bytes: usize,
+
+    /// Valkey 连接串(`IM_VALKEY_URL`; env 解析为 `valkey_url` 字段)。
+    /// D-4: 令牌桶限流的状态后端。未配置时限流模块降级为「不拦截 + 启动 warn」,
+    /// 不因此阻塞网关启动(per health.rs 决策: 不把 Pod 因 Valkey 判死)。
+    #[serde(default)]
+    pub valkey_url: Option<String>,
 }
 
 fn default_http_port() -> u16 {
@@ -389,6 +395,7 @@ mod tests {
             access_token_ttl_seconds: 900,
             refresh_token_ttl_seconds: 2592000,
             max_message_size_bytes: 65536,
+            valkey_url: None,
         }
     }
 

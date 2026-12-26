@@ -774,6 +774,24 @@ async fn handle_send_message(
         }
     }
 
+    // D-4: 发消息限流(per user)。幂等重放(上方已返回)不消耗令牌;
+    // 超限回 error 帧, 形状与其它业务帧错误一致(aux-13 §1.2.4, req_id 可关联)。
+    if let Some(limiter) = &app.rate_limiter {
+        match limiter.check_and_consume(&sender_id).await {
+            Ok(()) => {}
+            Err(exceeded) => {
+                send_error(
+                    ws_session,
+                    im_common::ErrorCode::RateLimited,
+                    &format!("rate limit exceeded; retry after {}s", exceeded.retry_after),
+                    Some(req_id),
+                )
+                .await;
+                return;
+            }
+        }
+    }
+
     let cmd = im_core::message::service::SendMessageCommand {
         conversation_id: ConversationId(conversation_id),
         sender_id,

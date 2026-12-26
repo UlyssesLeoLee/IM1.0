@@ -779,6 +779,7 @@ mod tests {
                     p.clone(),
                 )),
             )),
+            None, // rate_limiter: auth e2e 不配置 Valkey, 限流不生效
         ))
     }
 

@@ -308,6 +308,7 @@ pub async fn rest_fixture(p: &sqlx::PgPool) -> RestFixture {
                 p.clone(),
             )),
         )),
+        None, // rate_limiter: 测试夹具不配置 Valkey, 限流不生效
     ));
 
     RestFixture {
