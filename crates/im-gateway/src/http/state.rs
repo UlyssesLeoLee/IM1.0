@@ -28,6 +28,8 @@ use im_core::reaction::service::ReactionService;
 use im_core::relationship::service::RelationshipService;
 use im_core::settings::service::SettingsService;
 
+use crate::rate_limit::RateLimiter;
+
 /// im-gateway 共享 handler 状态(用 `web::Data<AppState>` 注入)
 #[derive(Clone)]
 pub struct AppState {
@@ -73,10 +75,14 @@ pub struct AppState {
     /// 此前该 service 已实装且无任何调用方 —— 又一个「能做的功能没有任何出口」
     /// (与 §1.14 记的消息动作同一形态)。
     pub relationship_service: Arc<RelationshipService>,
+
+    /// D-4 限流器(Valkey 令牌桶); `None` = 未配置 `IM_VALKEY_URL`, 限流不生效
+    pub rate_limiter: Option<Arc<RateLimiter>>,
 }
 
 impl AppState {
     /// 构造最小可用 AppState (Day 4 + D-1 衔接)
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         conversation_service: Arc<ConversationService>,
         message_service: Arc<MessageService>,
@@ -85,6 +91,7 @@ impl AppState {
         settings_service: Arc<SettingsService>,
         reaction_service: Arc<ReactionService>,
         relationship_service: Arc<RelationshipService>,
+        rate_limiter: Option<Arc<RateLimiter>>,
     ) -> Self {
         Self {
             conversation_service,
@@ -94,6 +101,7 @@ impl AppState {
             settings_service,
             reaction_service,
             relationship_service,
+            rate_limiter,
         }
     }
 }

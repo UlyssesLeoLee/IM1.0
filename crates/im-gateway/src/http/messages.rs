@@ -43,7 +43,7 @@ use im_common::AppError;
 use im_core::message::repository::Message;
 use im_core::message::service::SendMessageCommand;
 
-use super::error_response::json_response;
+use super::error_response::{json_response, json_response_with_retry_after};
 use super::state::AppState;
 use super::state::AuthedUser;
 
@@ -176,12 +176,23 @@ pub async fn send_message(
         max_size_bytes: 65536,
     };
 
-    // 3. dispatch — AppState 暂无 message_service 字段 (per D-1 PR 扩展)
-    // 已知缺口 (per 138 §8 + v1.10.0): message_service 当前不在 AppState, 本 PR 走
-    // 兜底: 把 message_service 也加到 AppState 字段 (D-1 阶段扩展)
-    //
-    // 实际: 后续 D-1 PR 会扩展 AppState 加 message_service. 本 PR 已加 message_service
-    //       字段 (见 state.rs 修改).
+    // D-4: 发消息限流(per user, Valkey 令牌桶) —— 在业务落库之前拦截,
+    // 超限返回 429 + Retry-After(per aux-03 §B: RateLimited → 429)
+    if let Some(limiter) = &app.rate_limiter {
+        match limiter.check_and_consume(&sender_id).await {
+            Ok(()) => {}
+            Err(exceeded) => {
+                return Err(json_response_with_retry_after(
+                    im_common::ErrorCode::RateLimited,
+                    None,
+                    Some("rate limit exceeded"),
+                    exceeded.retry_after,
+                ));
+            }
+        }
+    }
+
+    // 3. dispatch
     let msg = app
         .message_service
         .send_message(cmd)

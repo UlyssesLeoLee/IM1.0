@@ -284,6 +284,7 @@ fn app_parts() -> (AppState, sqlx::PgPool, crate::ws::hub::WsHub) {
                 pool.clone(),
             )),
         )),
+        None, // rate_limiter: openapi 契约测试不配置 Valkey, 限流不生效
     );
 
     (state, pool, crate::ws::hub::WsHub::new())

@@ -1893,6 +1893,7 @@ dependencies = [
  "im-proto",
  "im-protocol",
  "prometheus",
+ "redis",
  "reqwest",
  "secrecy",
  "serde",

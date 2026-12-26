@@ -49,6 +49,9 @@ tracing-actix-web = { workspace = true }
 sqlx = { workspace = true, features = ["runtime-tokio", "postgres"] }
 secrecy = { workspace = true }
 
+# D-4: Valkey 客户端(令牌桶状态后端, Valkey 与 Redis 协议兼容)
+redis = { workspace = true }
+
 # Metrics
 prometheus = { workspace = true }
 

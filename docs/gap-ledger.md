@@ -1070,7 +1070,7 @@ Docker daemon 恢复后逐项核对, 发现阻塞**不止 Docker**:
 | `IM_DATABASE_URL` | **`IM_POSTGRES_URL`** | ❌ 名字错 |
 | `IM_REFRESH_TOKEN_PEPPER` | **`IM_REFRESH_PEPPER`** | ❌ 名字错 |
 | `IM_NATS_URL` | **`IM_EVENT_PUBLISHER`**(嵌套 struct) | ❌ 无此字段 |
-| `IM_VALKEY_URL` | (无 — D-4 未落地) | ❌ 无此字段 |
+|| `IM_VALKEY_URL` | `valkey_url`(`Option<String>`) | ✅ D-4 已落地: `crates/im-common/src/config.rs` 字段(选填; 未设置时限流不生效) |
 | `IM_ENV` | (无) | ❌ 无此字段 |
 | `IM_GRPC_PORT` | (无 — **im-gateway 没有 gRPC server**) | ❌ 无此字段 |
 
@@ -1153,7 +1153,7 @@ server(proto 里的 `CoreService` 由 gateway **进程内**直接调 im-core, �
 |---|---|---|
 | **PostgreSQL** | ✅ | 唯一有**真实失败模式**的依赖: 每个业务端点都要它。查不到 = 接了流量也全部 500, 正是 readiness 该拦下的 |
 | NATS | ❌ | `NatsEventPublisher` 是 stub(`_client: None`), **没有任何连接可查**。查一个恒「可达」的空壳只会给虚假安全感 |
-| Valkey | ❌ | **D-4 未落地**, 配置无字段、代码无客户端。若强行查, readyz 永远 503, 整个部署起不来。宁可少查并**显式声明**, 也不要把 Pod 永久判死 |
+|| Valkey | ❌(readyz 不强制查) | **D-4 已落地**: 令牌桶在 `crates/im-gateway/src/rate_limit/`, `IM_VALKEY_URL` 已接入 `AppConfig`(选填)。readyz 不查 ValKey —— 限流依赖抖动时 fail-open 放行, 不把 Pod 因此判死(与 §1.18 的「可达」决策一致)。未配置 `IM_VALKEY_URL` 时记 warn 后不拦截 |
 
 响应体里显式写出「没查」的两项(`not_checked_stub_publisher` /
 `not_implemented_D4`), 而不是让它们**不出现** —— 少一个字段, 读 `/readyz`
@@ -2460,8 +2460,7 @@ skip, 而 skip 在 libtest 眼里等于通过)。
   `ClientFrame` 的 8 个变体 1:1 对齐; 服务端 §1.2.1–§1.2.12 共 **12 个小节**,
   但 `ack` 占了 3 个(成功 / 幂等冲突 / 真错误), 去重后是 **10 个不同帧类型**,
   与 `ServerFrame` 的 10 个变体 1:1 完全对应。
-- §1.18 的 `/readyz` 仍**不检查 NATS**(publisher 不在 `AppState` 里),
-  也不检查 Valkey(D-4 不存在)。
+- §1.18 的 `/readyz` 仍**不检查 NATS**(publisher 不在 `AppState` 里), 也不检查 ValKey(**D-4 已落地**, 但 readyz 保持软依赖: fail-open 放行, 不把依赖抖动判成不健康)。
 
 ---
 

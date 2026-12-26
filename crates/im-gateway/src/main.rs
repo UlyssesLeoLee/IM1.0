@@ -60,6 +60,7 @@ use actix_web::{web, App, HttpServer};
 use secrecy::{ExposeSecret, Secret};
 use sqlx::postgres::PgPoolOptions;
 
+use crate::rate_limit::{RateLimiter, RateLimiterConfig};
 use im_common::config::{AppConfig, EventPublisherKind, SigningKeyConfig};
 use im_common::ids::EnvironmentId;
 use im_core::conversation::pg::PgConversationRepository;
@@ -78,6 +79,7 @@ mod error;
 mod health;
 mod http;
 mod placeholder;
+mod rate_limit;
 mod ws;
 
 /// 默认 access token TTL (秒) — 15 分钟
@@ -301,6 +303,25 @@ async fn main() -> std::io::Result<()> {
         )),
     ));
 
+    // D-4: Valkey 后端的令牌桶限流器(未配置 `IM_VALKEY_URL` 时限流不生效,
+    // 不因此阻塞启动; 检查时 fail-open 放行)
+    let rate_limiter = match &cfg.valkey_url {
+        Some(url) => match RateLimiter::new(url.as_str(), RateLimiterConfig::default()) {
+            Ok(limiter) => {
+                tracing::info!("rate limiter enabled (D-4: Valkey token bucket)");
+                Some(limiter)
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "valkey URL 解析失败, 限流将不生效");
+                None
+            }
+        },
+        None => {
+            tracing::warn!("IM_VALKEY_URL 未设置: 发消息限流不生效(D-4)");
+            None
+        }
+    };
+
     let app_state = AppState::new(
         conversation_service,
         message_service,
@@ -309,6 +330,7 @@ async fn main() -> std::io::Result<()> {
         settings_service,
         reaction_service,
         relationship_service,
+        rate_limiter,
     );
 
     // 9b. WS 广播中枢 —— 进程内单例。
