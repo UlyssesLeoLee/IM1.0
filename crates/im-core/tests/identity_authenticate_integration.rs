@@ -393,7 +393,7 @@ async fn authenticate_does_not_hit_external_identity_user_without_username() {
 fn token_service_access_ttl_reports_900s() {
     let key = SigningKey {
         kid: "v1".into(),
-        key: SecretString::new("k".repeat(64).into()),
+        key: SecretString::new("k".repeat(64)),
     };
     let svc = TokenService::new(
         vec![key],
