@@ -134,6 +134,10 @@ pub trait ConversationRepository: Send + Sync {
 
     async fn remove_member(&self, conv: ConversationId, user: UserId) -> Result<(), AppError>;
 
+    /// 删除会话(members / sequences 由 FK ON DELETE CASCADE 一并清理)。
+    /// 用于 create_dm 竞争失败时清理孤儿会话。
+    async fn delete(&self, conv: ConversationId) -> Result<(), AppError>;
+
     async fn is_member(&self, conv: ConversationId, user: UserId) -> Result<bool, AppError>;
 
     /// 推进 `last_read_sequence`, 返回**是否真的推进了**

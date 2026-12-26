@@ -296,8 +296,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn error_code_count_is_21() {
-        // 防止新增错误码时忘了更新总数 — 21 = 2026-08-23 自审后的最终值
+    fn error_code_count_is_22() {
+        // 防止新增错误码时忘了更新总数 — 22 = 2026-12-26 新增 AccountAlreadyExists(C-3 dup username 409)
         let count = [
             ErrorCode::Unauthorized,
             ErrorCode::Forbidden,
@@ -309,6 +309,7 @@ mod tests {
             ErrorCode::AccountBanned,
             ErrorCode::AccountSuspended,
             ErrorCode::AccountMergeConflict,
+            ErrorCode::AccountAlreadyExists,
             ErrorCode::FriendRequestExists,
             ErrorCode::FriendRequestNotFound,
             ErrorCode::UserBlocked,
@@ -322,7 +323,7 @@ mod tests {
             ErrorCode::EnvironmentDisabled,
         ]
         .len();
-        assert_eq!(count, 21, "错误码总数与 aux-03 §B 不一致");
+        assert_eq!(count, 22, "错误码总数与 aux-03 §B 不一致");
     }
 
     #[test]

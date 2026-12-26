@@ -87,6 +87,16 @@ impl ConversationService {
         // 刚建的 `conv` 是**孤儿**(没被登记进 dm_pairs), 必须把对方那次登记
         // 指向的会话返回给调用方, 否则调用方会拿到一个别人不在里面的会话。
         if !self.repo.link_dm_pair(env, conv.id, a, b).await? {
+            // 竞争失败:刚建的 conv 是孤儿(members/sequences 已挂在其上)。
+            // 先删掉它(FK ON DELETE CASCADE 级联清理),再返回胜者的会话。
+            // 清理失败不阻断用户路径,只告警 —— 调用方仍应拿到正确的会话。
+            if let Err(e) = self.repo.delete(conv.id).await {
+                tracing::warn!(
+                    conv_id = %conv.id.0,
+                    error = %e,
+                    "orphan DM conversation cleanup failed after dm_pairs race"
+                );
+            }
             if let Some(existing) = self.repo.find_dm(env, user_a, user_b).await? {
                 return Ok(existing);
             }
