@@ -36,12 +36,11 @@ spec:
             capabilities:
               drop:
                 - ALL
-          # 2026-10-03: 此前引用的镜像**没有任何东西能构建它**(仓内无 migrate
-          # 二进制、无 CI build job), 也没有任何测试跑过迁移。
-          # 现由 `crates/im-migrate` 提供: `sqlx::migrate!` 把 SQL **编译期内嵌**
-          # 进二进制 —— 镜像只有一个文件, 且它携带的迁移与编译它的代码必然同版本。
-          # 详见 docs/gap-ledger.md §1.20。
-          image: ghcr.io/yourorg/im1.0-im-migrate:latest
+          # 本地 dev 集群没有镜像仓库：用本地构建的 im-migrate 镜像，Never 拉取。
+          # 镜像由 `docker build --target migrate -t im1.0-im-migrate:local .` 产出，
+          # 并通过 `k3s ctr images import` 导入集群 containerd（见 deploy/k3s/dev/README.md）。
+          image: im1.0-im-migrate:local
+          imagePullPolicy: Never
           # 不用 `command: ["sqlx", "migrate", "run"]`: 那要求镜像里装 sqlx CLI,
           # 于是 SQL 与 CLI 都得挂进容器, 版本对应关系就断了。
           command: ["/app/im-migrate"]

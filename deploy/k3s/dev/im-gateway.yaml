@@ -38,7 +38,8 @@ spec:
             capabilities:
               drop:
                 - ALL
-          image: ghcr.io/yourorg/im1.0-im-migrate:latest
+          image: im1.0-im-migrate:local
+          imagePullPolicy: Never
           # 2026-10-04 修(与 migrate-job.yaml 同一个缺陷, 当时只修了后者):
           #   1. 此前 `command: ["sqlx", "migrate", "run"]` 要求镜像里装 sqlx CLI,
           #      而 im-migrate 镜像装的是**仓内自带的 im-migrate 二进制**
@@ -66,7 +67,12 @@ spec:
             capabilities:
               drop:
                 - ALL
-          image: ghcr.io/yourorg/im1.0-im-gateway:latest
+          image: im1.0-im-gateway:local
+          imagePullPolicy: Never
+          # 该镜像 ID 与 im1.0-im-migrate:local 相同（同一 runtime stage 产出，
+          # 只 ENTRYPOINT 不同），故显式指令启动网关二进制，否则容器会以
+          # /app/im-migrate 入口跑一次迁移后退出 0。
+          command: ["/app/im-gateway"]
           ports:
             - name: http
               containerPort: 8080

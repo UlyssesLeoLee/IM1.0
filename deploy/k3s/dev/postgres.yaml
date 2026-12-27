@@ -19,17 +19,6 @@
 #     REPLACE_ME 占位符承担(见 secrets-template.yaml);
 #   - 本文件对 Secret 的 3 处引用(POSTGRES_USER/PASSWORD/DB)仍解析得到 ——
 #     它们指向的键在 secrets-template.yaml 那份 Secret 里一字不少。
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: postgres-data
-  namespace: im1-dev
-spec:
-  accessModes: [ReadWriteOnce]
-  resources:
-    requests:
-      storage: 20Gi
----
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -54,6 +43,23 @@ spec:
               drop:
                 - ALL
           image: postgres:18.6
+          # 此集群的 containerd 对容器内 root 做了 uid 重映射：postgres:18 的
+          # 入口脚本以 root 身份 chown/chmod /var/run/postgresql 会 EPERM，而
+          # postgres 二进制又拒绝以 root 启动；故以 uid/gid 999 运行，并绕过
+          # 入口脚本：在可写的 /tmp/pgdata 上 initdb 后直接启动 postgres。
+          # 生产环境（V1+）再接 CloudNativePG，不受此限制。
+          command:
+            - sh
+            - -c
+            - |
+              initdb -D /tmp/pgdata -U "$POSTGRES_USER" -A trust >/tmp/initdb.log 2>&1
+              # dev 只透过 Service IP 访问，initdb 的 trust 只覆盖 127.0.0.1，额外放开集群内 TCP
+              echo "host all all 0.0.0.0/0 trust" >> /tmp/pgdata/pg_hba.conf
+              /usr/lib/postgresql/18/bin/postgres -D /tmp/pgdata -c listen_addresses=0.0.0.0 &
+              until pg_isready -h 127.0.0.1 -p 5432; do sleep 1; done
+              # initdb 只建默认库 postgres；secret 里的 database-url 指向 im1，显式建一下
+              createdb -U "$POSTGRES_USER" -h 127.0.0.1 "$POSTGRES_DB" >/tmp/createdb.log 2>&1 || true
+              wait
           env:
             - name: POSTGRES_USER
               valueFrom:
@@ -72,9 +78,6 @@ spec:
                   key: database
           ports:
             - containerPort: 5432
-          volumeMounts:
-            - name: data
-              mountPath: /var/lib/postgresql/data
           readinessProbe:
             exec:
               command: [pg_isready, -U, $(POSTGRES_USER)]
@@ -85,10 +88,14 @@ spec:
               command: [pg_isready, -U, $(POSTGRES_USER)]
             initialDelaySeconds: 30
             periodSeconds: 30
-      volumes:
-        - name: data
-          persistentVolumeClaim:
-            claimName: postgres-data
+      securityContext:
+        # postgres:18 镜像拒绝以 root 启动（"root execution of the PostgreSQL server is not permitted"）；
+        # 以 uid/gid 999（postgres 用户）运行，fsGroup 让 PVC 的数据目录归属一致，避免
+        # 入口脚本的 chown/chmod 提权操作以 non-root 身份执行失败（见本集群 8h 前的
+        # 反复 CrashLoopBackOff）。allowPrivilegeEscalation=false + drop ALL 保持在容器级。
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
 ---
 apiVersion: v1
 kind: Service

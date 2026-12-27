@@ -60,14 +60,21 @@ COPY crates/im-media/Cargo.toml        crates/im-media/
 COPY crates/im-migrate/Cargo.toml     crates/im-migrate/
 COPY crates/extension-runtime/Cargo.toml crates/extension-runtime/
 COPY crates/im-testkit/Cargo.toml      crates/im-testkit/
+COPY crates/jobctl/Cargo.toml          crates/jobctl/
 
 # 造一层「只有依赖、没有源码」的假二进制, 让 cargo 先把依赖编好。
 # 手法: 用一个最小 main.rs 编出与真 crate 同名的 bin, 之后 COPY 真源码覆盖,
 # cargo 只重编 workspace 内的 crate, 依赖层保持命中。
-RUN mkdir -p crates/im-gateway/src \
+#
+# 注意: 先只 COPY 各成员的 Cargo.toml, 成员目录里没有 src/ 时 cargo 解析
+# workspace 会报 "no targets specified in the manifest"。因此先给每个成员
+# 造一个占位 src（有 main.rs 的保 main.rs，其余写空 lib.rs），编完依赖
+# 后删掉占位，再 COPY 真源码覆盖。
+RUN for c in crates/*/; do mkdir -p "$c/src"; done \
     && echo 'fn main() {}' > crates/im-gateway/src/main.rs \
+    && for c in crates/*/; do [ -f "$c/src/main.rs" ] || printf '// placeholder\n' > "$c/src/lib.rs"; done \
     && cargo build --release --locked -p im-gateway \
-    && rm -rf crates/im-gateway/src
+    && rm -rf crates/*/src
 
 # 现在放真源码。注意 build.rs: im-proto 用 tonic-build 跑 protoc,
 # 所以**必须**把 proto 目录一起带进来。
@@ -84,6 +91,7 @@ RUN cargo build --release --locked -p im-gateway \
 #
 # 构建它需要 `migrations/` 在构建上下文里, 故 .dockerignore 特意**没有**
 # 排除该目录(注释里已写明)。
+COPY migrations/ migrations/
 RUN cargo build --release --locked -p im-migrate \
     && strip target/release/im-migrate
 
