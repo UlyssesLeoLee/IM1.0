@@ -36,15 +36,13 @@ spec:
             - name: monitor
               containerPort: 8222
           readinessProbe:
-            httpGet:
-              path: /
-              port: 8222
+            tcpSocket:
+              port: 4222
             initialDelaySeconds: 5
             periodSeconds: 10
           livenessProbe:
-            httpGet:
-              path: /
-              port: 8222
+            tcpSocket:
+              port: 4222
             initialDelaySeconds: 30
             periodSeconds: 30
           volumeMounts:
